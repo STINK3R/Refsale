@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Flame, Loader2, Search, ThumbsUp, Vote } from 'lucide-react';
+import { Check, Flame, Heart, Loader2, Search, ThumbsUp, Vote, X } from 'lucide-react';
 import { API_BASE } from '../../api/client';
 import { runAfterAuth, useAuthStore, useNotificationStore } from '../../store';
 import { formatPrice, unescapeHtml } from '../../utils/format';
@@ -31,10 +31,15 @@ export default function VotePage() {
   // switched, not on every tap: a row that jumped up under the finger right
   // after «Хочу» would be lost. The next visit shows it in its new place.
   const [rank, setRank] = useState<Record<number, number>>({});
+  // What was in «Мои голоса» when it was opened: a removed item stays on
+  // screen (with «Вернуть») until the list is opened again
+  const [mine, setMine] = useState<Set<number>>(new Set());
   const snapshot = (d: VoteData | null) => {
     const r: Record<number, number> = {};
-    d?.categories.forEach((c) => c.items.forEach((it) => { r[it.id] = it.votes; }));
+    const m = new Set<number>();
+    d?.categories.forEach((c) => c.items.forEach((it) => { r[it.id] = it.votes; if (it.voted) m.add(it.id); }));
     setRank(r);
+    setMine(m);
   };
   const pick = (v: View) => { snapshot(data); setActive(v); };
   const [busy, setBusy] = useState<number | null>(null);
@@ -83,9 +88,9 @@ export default function VotePage() {
     }
     return data.categories
       .filter((c) => active === 'all' || active === 'mine' || c.id === active)
-      .map((c) => ({ ...c, items: byVotes(c.items.filter((it) => (active !== 'mine' || it.voted) && match(it))) }))
+      .map((c) => ({ ...c, items: byVotes(c.items.filter((it) => (active !== 'mine' || mine.has(it.id)) && match(it))) }))
       .filter((c) => c.items.length);
-  }, [data, query, active, rank]);
+  }, [data, query, active, rank, mine]);
 
   return (
     <main className="pt-[calc(var(--header-h,140px)+28px)] pb-28 max-md:pb-16 min-h-screen">
@@ -107,19 +112,26 @@ export default function VotePage() {
                   <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
                   <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Найти товар или бренд" className="field !pl-9 !h-10 !text-[13px]" />
                 </label>
-                <span className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-full bg-card border-2 border-ink text-[12.5px] font-bold">
+                {/* Opens the list of what this member asked for, to check and take off */}
+                <button
+                  onClick={() => pick(active === 'mine' ? 'all' : 'mine')} disabled={!data.my_votes && active !== 'mine'} aria-pressed={active === 'mine'}
+                  className={`inline-flex items-center gap-1.5 h-10 px-3.5 rounded-full border-2 border-ink text-[12.5px] font-bold cursor-pointer disabled:cursor-default transition-colors ${active === 'mine' ? 'bg-ink text-sun' : 'bg-card hover:bg-sun'}`}
+                >
                   <ThumbsUp size={14} />Мои голоса: {data.my_votes}
-                </span>
+                </button>
               </div>
               <div className="mt-2 flex gap-1.5 overflow-x-auto scrollbar-hide">
                 <Chip on={active === 'all'} onClick={() => pick('all')}>Все</Chip>
                 <Chip on={active === 'top'} onClick={() => pick('top')}><span className="inline-flex items-center gap-1"><Flame size={13} strokeWidth={2.4} />Топ товаров{topCount > 0 && <span className="opacity-60 tabular-nums">{topCount}</span>}</span></Chip>
+                {(data.my_votes > 0 || active === 'mine') && <Chip on={active === 'mine'} onClick={() => pick('mine')}><span className="inline-flex items-center gap-1"><Heart size={13} strokeWidth={2.4} />Мои голоса <span className="opacity-60 tabular-nums">{data.my_votes}</span></span></Chip>}
                 {data.categories.map((c) => <Chip key={c.id} on={active === c.id} onClick={() => pick(c.id)}>{unescapeHtml(c.name)}</Chip>)}
-                {data.my_votes > 0 && <Chip on={active === 'mine'} onClick={() => pick('mine')}>Отмеченные мной</Chip>}
               </div>
             </div>
 
-            {shown.length === 0 ? <Empty text={active === 'top' && !query.trim() ? 'Пока никто не проголосовал — отметьте, что хотите видеть в каталоге.' : 'Ничего не нашлось.'} /> : shown.map((c) => (
+            {active === 'mine' && shown.length > 0 && (
+              <p className="mt-5 text-[13px] text-muted">Здесь всё, что вы отметили. Передумали — нажмите «Убрать», голос снимется.</p>
+            )}
+            {shown.length === 0 ? <Empty text={active === 'top' && !query.trim() ? 'Пока никто не проголосовал — отметьте, что хотите видеть в каталоге.' : active === 'mine' && !query.trim() ? 'Вы пока ничего не отметили.' : 'Ничего не нашлось.'} /> : shown.map((c) => (
               <section key={c.id} className="mt-8">
                 <h2 className="font-display text-[22px] max-sm:text-[19px] leading-tight mb-3">{unescapeHtml(c.name)} <span className="text-ink/35 text-[0.75em] tabular-nums">{c.items.length}</span></h2>
                 <div className="bg-card border-2 border-ink rounded-[22px] max-sm:rounded-[18px] shadow-[0_5px_0_#111] overflow-hidden">
@@ -137,11 +149,11 @@ export default function VotePage() {
                         {it.category && <div className="text-[11.5px] text-light mt-0.5">{unescapeHtml(it.category)}</div>}
                       </div>
                       <div className="text-[12.5px] text-muted max-md:col-start-1 max-md:row-start-2">
-                        {[it.box_weight && `коробка ${unescapeHtml(it.box_weight)}`, it.packing && (it.packing === 'вал' ? 'весовой' : `фасовка ${unescapeHtml(it.packing)}`)].filter(Boolean).join(' · ')}
+                        {[isLoose(it.packing) && 'весовой, одним лотом', it.box_weight && `коробка ${unescapeHtml(it.box_weight)}`].filter(Boolean).join(' · ')}
                       </div>
                       <div className="text-right max-md:col-start-2 max-md:row-start-1 tabular-nums">
                         {it.price != null
-                          ? <><span className="text-[16px] font-extrabold">{formatPrice(it.price)}</span>{it.price_note && <span className="block text-[11px] text-muted">{unescapeHtml(it.price_note)}</span>}</>
+                          ? <><span className="text-[16px] font-extrabold">{formatPrice(it.price)}</span><span className="block text-[11.5px] font-semibold text-ink/60 whitespace-nowrap">{priceUnit(it)}</span></>
                           : <span className="text-[12px] text-muted">цена уточняется</span>}
                       </div>
                       <div className="flex justify-end max-md:col-start-2 max-md:row-start-2">
@@ -149,8 +161,8 @@ export default function VotePage() {
                           onClick={() => toggle(it)} disabled={busy === it.id} aria-pressed={it.voted}
                           className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full border-2 text-[12.5px] font-bold tabular-nums cursor-pointer transition-colors ${it.voted ? 'bg-ink border-ink text-sun' : 'bg-card border-ink/20 hover:border-ink'}`}
                         >
-                          {busy === it.id ? <Loader2 size={14} className="animate-spin" /> : it.voted ? <Check size={14} strokeWidth={2.8} /> : <ThumbsUp size={14} />}
-                          {it.voted ? 'Хочу' : 'Хочу такое'}<span className="opacity-60">· {it.votes}</span>
+                          {busy === it.id ? <Loader2 size={14} className="animate-spin" /> : active === 'mine' && it.voted ? <X size={14} strokeWidth={2.8} /> : it.voted ? <Check size={14} strokeWidth={2.8} /> : <ThumbsUp size={14} />}
+                          {active === 'mine' ? (it.voted ? 'Убрать' : 'Вернуть') : it.voted ? 'Хочу' : 'Хочу такое'}<span className="opacity-60">· {it.votes}</span>
                         </button>
                       </div>
                     </div>
@@ -163,6 +175,21 @@ export default function VotePage() {
       </div>
     </main>
   );
+}
+
+/** «вал»: the item goes as one lot by weight, and its price is per kilogram. */
+function isLoose(packing: string) {
+  return /^\s*вал\.?\s*$/i.test(unescapeHtml(packing));
+}
+
+/** What the price is for: «за 1 кг» for loose goods, else the packing
+ *  («за 2,5 кг», «за 395 г») or the price list's own note («за шт»). */
+function priceUnit(it: VoteItem) {
+  if (isLoose(it.packing)) return 'за 1 кг';
+  const note = unescapeHtml(it.price_note).trim();
+  const pack = unescapeHtml(it.packing).trim();
+  if (note) return pack && !note.includes(pack) ? `${note} · ${pack}` : note;
+  return pack ? `за ${pack}` : '';
 }
 
 function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {

@@ -152,3 +152,39 @@ def read_table_file(filename: str, data: bytes):
             dialect = csv.excel
         return [row for row in csv.reader(io.StringIO(text), dialect)]
     raise ValueError("Поддерживаются файлы Excel (.xlsx), Word (.docx) и CSV. Старый .xls сохраните как .xlsx.")
+
+
+# ── Matching a new price list against what is already loaded ──
+def norm(value) -> str:
+    """A key for comparing names: case, «ё», quotes, «2,5»/«2.5», «гр»/«г»,
+    «0.500»/«0.5» and spacing do not matter."""
+    import html
+    s = html.unescape(str(value or "")).lower().replace("ё", "е")
+    s = re.sub(r"[«»\"“”„'`]", "", s)
+    s = re.sub(r"(\d),(\d)", r"\1.\2", s)
+    s = re.sub(r"(\d+\.\d*?)0+(?!\d)", r"\1", s)          # 0.500 → 0.5
+    s = re.sub(r"(\d)\.(?!\d)", r"\1", s)                 # 2. → 2
+    s = re.sub(r"(\d)\s*(?:гр|грамм|г)\b\.?", r"\1г", s)
+    s = re.sub(r"(\d)\s*(?:кг|килограмм)\b\.?", r"\1кг", s)
+    s = re.sub(r"(\d)\s*(?:шт)\b\.?", r"\1шт", s)
+    s = re.sub(r"[^\w.]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def similarity(a: dict, b: dict) -> float:
+    """How likely two rows are the same product, 0…1: mostly the name, then
+    the brand, a little the packing and the category."""
+    from difflib import SequenceMatcher
+
+    def ratio(x, y):
+        x, y = norm(x), norm(y)
+        if not x and not y:
+            return 1.0
+        if not x or not y:
+            return 0.0
+        return SequenceMatcher(None, x, y).ratio()
+
+    score = 0.62 * ratio(a.get("name"), b.get("name")) + 0.23 * ratio(a.get("brand"), b.get("brand"))
+    score += 0.08 * (1.0 if norm(a.get("packing")) == norm(b.get("packing")) else 0.0)
+    score += 0.07 * (1.0 if norm(a.get("category")) == norm(b.get("category")) else 0.0)
+    return round(score, 3)

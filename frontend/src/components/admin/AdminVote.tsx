@@ -55,27 +55,136 @@ export default function AdminVote({ notify }: { notify: AdminNotice }) {
   </>;
 }
 
+type Brief = { id: number; name: string; brand: string; packing: string; box_weight: string; category: string; price_cash: number | null; price_cashless: number | null; price_override: number | null; price: number | null; votes: number; is_active: boolean; score?: number };
+type PlanRow = { i: number; status: 'update' | 'maybe' | 'new'; category: string; name: string; brand: string; box_weight: string; packing: string; price_cash: number | null; price_cashless: number | null; price_note: string; new_price: number | null; match?: Brief; candidates?: Brief[]; default?: number };
+type Preview = { rows: PlanRow[]; missing: Brief[]; skipped: number; new_categories: string[]; counts: { update: number; maybe: number; new: number } };
+
+/** Load a price list in two steps: the check shows what will happen, the
+ *  admin settles the doubtful rows, then «Применить». */
 function ImportCard({ notify, onDone }: { notify: AdminNotice; onDone: () => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [hide, setHide] = useState(false);
   const [busy, setBusy] = useState(false);
-  const submit = async (e: FormEvent) => {
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [decisions, setDecisions] = useState<Record<number, number>>({});
+  const check = async (e: FormEvent) => {
     e.preventDefault(); if (!file) return; setBusy(true);
     try {
-      const form = new FormData(); form.append('file', file); form.append('hide_missing', hide ? '1' : '0');
-      const r = await adminRequest<{ categories: number; items: number; added: number; updated: number; hidden: number; skipped: number }>('/api/admin/vote/import', { method: 'POST', body: form });
-      notify(`Загружено: ${r.items} позиций в ${r.categories} категориях (новых ${r.added}, обновлено ${r.updated}${r.hidden ? `, скрыто ${r.hidden}` : ''})`);
-      setFile(null); onDone();
+      const form = new FormData(); form.append('file', file);
+      const p = await adminRequest<Preview>('/api/admin/vote/import/preview', { method: 'POST', body: form });
+      setDecisions(Object.fromEntries(p.rows.filter((r) => r.status === 'maybe').map((r) => [r.i, r.default || 0])));
+      setPreview(p);
     } catch (err) { notify((err as Error).message, 'error'); }
     setBusy(false);
   };
-  return <form onSubmit={submit} className={`${adminCard} p-5`}>
-    <div className="flex items-center gap-2"><FileSpreadsheet size={18} /><h2 className="font-display text-[17px]">Загрузить прайс</h2></div>
-    <p className="text-[11px] text-muted mt-1">Excel (.xlsx), Word (.docx) или CSV. Колонки: Наименование · Бренд · Вес коробки · Фасовка · Цена безнал · Цена нал. Строка во всю ширину таблицы — название категории. Повторная загрузка обновит цены и сохранит голоса.</p>
-    <input type="file" accept=".xlsx,.xlsm,.docx,.csv" onChange={(e) => setFile(e.target.files?.[0] || null)} className={`${adminInput} mt-3 !py-2`} />
-    <label className="flex items-center gap-2 text-[11px] font-bold mt-3"><input type="checkbox" checked={hide} onChange={(e) => setHide(e.target.checked)} className="accent-primary" />Скрыть позиции, которых нет в новом файле</label>
-    <button disabled={!file || busy} className={`${adminPrimary} mt-3`}>{busy ? <LoaderCircle size={15} className="animate-spin" /> : <Upload size={15} />}Загрузить</button>
-  </form>;
+  const apply = async () => {
+    if (!file) return; setBusy(true);
+    try {
+      const form = new FormData(); form.append('file', file); form.append('hide_missing', hide ? '1' : '0'); form.append('decisions', JSON.stringify(decisions));
+      const r = await adminRequest<{ items: number; added: number; updated: number; merged: number; hidden: number }>('/api/admin/vote/import', { method: 'POST', body: form });
+      notify(`Готово: обновлено ${r.updated}${r.merged ? ` (из них сопоставлено вручную ${r.merged})` : ''}, добавлено ${r.added}${r.hidden ? `, скрыто ${r.hidden}` : ''}`);
+      setPreview(null); setFile(null); onDone();
+    } catch (err) { notify((err as Error).message, 'error'); }
+    setBusy(false);
+  };
+  return <>
+    <form onSubmit={check} className={`${adminCard} p-5`}>
+      <div className="flex items-center gap-2"><FileSpreadsheet size={18} /><h2 className="font-display text-[17px]">Загрузить прайс</h2></div>
+      <p className="text-[11px] text-muted mt-1">Excel (.xlsx), Word (.docx) или CSV. Колонки: Наименование · Бренд · Вес коробки · Фасовка · Цена безнал · Цена нал. Строка во всю ширину таблицы — название категории. Сначала сайт покажет, что обновится, что добавится и какие позиции похожи на уже загруженные, — ничего не меняется до «Применить».</p>
+      <input key={file ? 'f' : 'empty'} type="file" accept=".xlsx,.xlsm,.docx,.csv" onChange={(e) => setFile(e.target.files?.[0] || null)} className={`${adminInput} mt-3 !py-2`} />
+      <button disabled={!file || busy} className={`${adminPrimary} mt-3`}>{busy && !preview ? <LoaderCircle size={15} className="animate-spin" /> : <Search size={15} />}Проверить файл</button>
+    </form>
+    {preview && <ImportPreview preview={preview} decisions={decisions} setDecisions={setDecisions} hide={hide} setHide={setHide} busy={busy} onApply={() => void apply()} onClose={() => setPreview(null)} />}
+  </>;
+}
+
+const money = (v: number | null | undefined) => (v == null ? '—' : priceLabel(v));
+
+function ImportPreview({ preview, decisions, setDecisions, hide, setHide, busy, onApply, onClose }: {
+  preview: Preview; decisions: Record<number, number>; setDecisions: (f: (d: Record<number, number>) => Record<number, number>) => void;
+  hide: boolean; setHide: (v: boolean) => void; busy: boolean; onApply: () => void; onClose: () => void;
+}) {
+  const [open, setOpen] = useState<Record<string, boolean>>({ maybe: true });
+  const maybe = preview.rows.filter((r) => r.status === 'maybe');
+  const updates = preview.rows.filter((r) => r.status === 'update');
+  const added = preview.rows.filter((r) => r.status === 'new');
+  const changed = updates.filter((r) => r.match && r.match.price !== r.new_price);
+  // Candidates left without a row once the admin answered: they leave the file too
+  const chosen = new Set(Object.values(decisions).filter(Boolean));
+  const unchosen = maybe.flatMap((r) => (r.candidates || []).filter((c) => !chosen.has(c.id)))
+    .filter((c, i, all) => all.findIndex((x) => x.id === c.id) === i);
+  const leaving = [...preview.missing, ...unchosen];
+  const willAdd = added.length + maybe.filter((r) => !decisions[r.i]).length;
+  const toggle = (k: string) => setOpen((o) => ({ ...o, [k]: !o[k] }));
+  const head = (k: string, title: string, n: number, tone: string, hint: string) => <button type="button" onClick={() => toggle(k)} className="w-full flex items-center gap-3 px-4 py-3 text-left cursor-pointer">
+    <span className={`min-w-8 h-8 px-2 rounded-full grid place-items-center text-[13px] font-extrabold ${tone}`}>{n}</span>
+    <span className="flex-1"><b className="block text-[14px]">{title}</b><span className="text-[11px] text-muted">{hint}</span></span>
+    <span className="text-[11px] font-bold text-muted">{open[k] ? 'Свернуть' : 'Показать'}</span>
+  </button>;
+  return <div className="fixed inset-0 z-[100] bg-ink/45 backdrop-blur-sm grid place-items-center p-3" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
+    <div className={`${adminCard} w-full max-w-[980px] max-h-[94vh] flex flex-col overflow-hidden`}>
+      <header className="px-5 sm:px-6 py-4 border-b-2 border-ink/10">
+        <h2 className="font-display text-[20px]">Проверка прайса</h2>
+        <p className="text-[12px] text-muted mt-1">Пока ничего не изменено. Проверьте спорные позиции и нажмите «Применить».</p>
+        <div className="flex flex-wrap gap-2 mt-3 text-[12px] font-bold">
+          <span className="rounded-full bg-[#DDF5E5] text-[#13723A] px-3 py-1">Обновится {updates.length}{changed.length ? ` · цена изменится у ${changed.length}` : ''}</span>
+          <span className="rounded-full bg-[#DCEBFF] text-[#1B5BB0] px-3 py-1">Добавится {willAdd}</span>
+          {maybe.length > 0 && <span className="rounded-full bg-[#FFF1C7] text-[#8A5A00] px-3 py-1">Спорных {maybe.length}</span>}
+          {leaving.length > 0 && <span className="rounded-full bg-surface text-ink px-3 py-1">Нет в новом файле {leaving.length}</span>}
+          {preview.new_categories.length > 0 && <span className="rounded-full bg-surface text-ink px-3 py-1">Новые категории: {preview.new_categories.map(unescapeHtml).join(', ')}</span>}
+        </div>
+      </header>
+      <div className="flex-1 overflow-y-auto divide-y divide-ink/10">
+        {maybe.length > 0 && <section>
+          {head('maybe', 'Возможно, это тот же товар', maybe.length, 'bg-[#FFF1C7] text-[#8A5A00]', 'Название в файле немного отличается от уже загруженного. Если это тот же товар — цена обновится, голоса сохранятся.')}
+          {open.maybe && <div className="px-4 pb-4 space-y-3">{maybe.map((r) => <div key={r.i} className="rounded-ctl-md border-2 border-[#F0CF72] bg-[#FFFBEA] p-3">
+            <div className="text-[10px] uppercase tracking-wider font-bold text-muted">В новом файле</div>
+            <div className="text-[13px] font-bold mt-0.5">{unescapeHtml(r.name)} <span className="font-normal text-muted">· {unescapeHtml(r.brand) || 'без бренда'} · {unescapeHtml(r.packing) || '—'} · {unescapeHtml(r.category)}</span></div>
+            <div className="mt-2 grid gap-1.5">
+              {(r.candidates || []).map((c) => <label key={c.id} className={`flex items-start gap-2.5 rounded-ctl-sm border-2 px-3 py-2 cursor-pointer ${decisions[r.i] === c.id ? 'border-ink bg-white' : 'border-transparent bg-white/60 hover:border-ink/20'}`}>
+                <input type="radio" name={`row-${r.i}`} checked={decisions[r.i] === c.id} onChange={() => setDecisions((d) => ({ ...d, [r.i]: c.id }))} className="mt-1 accent-primary" />
+                <span className="text-[12.5px]"><b>Это тот же товар:</b> {unescapeHtml(c.name)} <span className="text-muted">· {unescapeHtml(c.brand) || 'без бренда'} · {unescapeHtml(c.packing) || '—'} · {unescapeHtml(c.category)}</span>
+                  <span className="block text-[11px] text-muted mt-0.5">Голосов: <b className="text-ink">{c.votes}</b> · цена {money(c.price)} → {money(c.price_override ?? r.new_price)} · сходство {Math.round((c.score || 0) * 100)}%{!c.is_active ? ' · сейчас скрыт' : ''}</span></span>
+              </label>)}
+              <label className={`flex items-center gap-2.5 rounded-ctl-sm border-2 px-3 py-2 cursor-pointer ${!decisions[r.i] ? 'border-ink bg-white' : 'border-transparent bg-white/60 hover:border-ink/20'}`}>
+                <input type="radio" name={`row-${r.i}`} checked={!decisions[r.i]} onChange={() => setDecisions((d) => ({ ...d, [r.i]: 0 }))} className="accent-primary" />
+                <span className="text-[12.5px]"><b>Это новый товар</b> <span className="text-muted">— добавить отдельно, с нуля голосов</span></span>
+              </label>
+            </div>
+          </div>)}</div>}
+        </section>}
+        <section>
+          {head('update', 'Обновится', updates.length, 'bg-[#DDF5E5] text-[#13723A]', 'Тот же товар: новые цены поставщика, наценка категории применяется к ним; голоса сохраняются.')}
+          {open.update && <PlanTable rows={updates.map((r) => ({ key: r.i, name: r.name, brand: r.brand, packing: r.packing, category: r.category, votes: r.match?.votes ?? 0, was: r.match?.price ?? null, now: r.new_price, note: r.match?.price_override != null ? 'своя цена' : '' }))} />}
+        </section>
+        <section>
+          {head('new', 'Добавится', added.length, 'bg-[#DCEBFF] text-[#1B5BB0]', 'Таких товаров ещё не было.')}
+          {open.new && <PlanTable rows={added.map((r) => ({ key: r.i, name: r.name, brand: r.brand, packing: r.packing, category: r.category, votes: null, was: null, now: r.new_price, note: '' }))} />}
+        </section>
+        {leaving.length > 0 && <section>
+          {head('missing', 'Нет в новом файле', leaving.length, 'bg-surface text-ink', hide ? 'Будут скрыты с сайта (голоса сохранятся, позицию можно вернуть).' : 'Останутся на сайте как есть.')}
+          {open.missing && <PlanTable rows={leaving.map((c) => ({ key: `m${c.id}`, name: c.name, brand: c.brand, packing: c.packing, category: c.category, votes: c.votes, was: c.price, now: null, note: '' }))} />}
+        </section>}
+      </div>
+      <footer className="px-5 sm:px-6 py-4 border-t-2 border-ink/10 flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-[12px] font-bold"><input type="checkbox" checked={hide} onChange={(e) => setHide(e.target.checked)} className="accent-primary" />Скрыть позиции, которых нет в новом файле{leaving.length ? ` (${leaving.length})` : ''}</label>
+        <div className="ml-auto flex gap-2"><button type="button" onClick={onClose} disabled={busy} className={adminSecondary}>Отмена</button><button type="button" onClick={onApply} disabled={busy} className={adminPrimary}>{busy ? <LoaderCircle size={15} className="animate-spin" /> : <Upload size={15} />}Применить</button></div>
+      </footer>
+    </div>
+  </div>;
+}
+
+function PlanTable({ rows }: { rows: Array<{ key: string | number; name: string; brand: string; packing: string; category: string; votes: number | null; was: number | null; now: number | null; note: string }> }) {
+  return <div className="px-4 pb-4 overflow-x-auto"><table className="w-full text-[12px] min-w-[640px]">
+    <thead><tr className="text-left text-[9.5px] uppercase tracking-[0.08em] text-muted"><th className="py-1.5">Наименование</th><th className="px-2">Фасовка</th><th className="px-2">Категория</th><th className="px-2 text-right">Голоса</th><th className="px-2 text-right">Наша цена</th></tr></thead>
+    <tbody>{rows.map((r) => <tr key={r.key} className="border-t border-ink/10">
+      <td className="py-1.5"><b>{unescapeHtml(r.name)}</b> <span className="text-muted">{unescapeHtml(r.brand)}</span></td>
+      <td className="px-2 text-muted">{unescapeHtml(r.packing)}</td>
+      <td className="px-2 text-muted">{unescapeHtml(r.category)}</td>
+      <td className="px-2 text-right tabular-nums">{r.votes ?? '—'}</td>
+      <td className="px-2 text-right tabular-nums whitespace-nowrap">{r.was != null && r.now != null && r.was !== r.now ? <><span className="text-muted line-through mr-1">{money(r.was)}</span><b>{money(r.now)}</b></> : <b>{money(r.now ?? r.was)}</b>}{r.note && <span className="ml-1 text-[10px] text-[#8A5A00]">{r.note}</span>}</td>
+    </tr>)}</tbody>
+  </table></div>;
 }
 
 function SettingsCard({ settings, notify, onSaved }: { settings: Settings; notify: AdminNotice; onSaved: () => void }) {

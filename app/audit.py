@@ -69,6 +69,7 @@ _RULES = [
     ("POST", r"^/api/admin/compare-shops$", "compare_shop.create", "Добавление магазина сравнения", "compare_shop", None),
     ("PATCH", r"^/api/admin/compare-shops/(\d+)$", "compare_shop.update", "Изменение магазина сравнения", "compare_shop", "ref_compare_shops"),
     ("DELETE", r"^/api/admin/compare-shops/(\d+)$", "compare_shop.delete", "Удаление магазина сравнения", "compare_shop", "ref_compare_shops"),
+    ("POST", r"^/api/admin/vote/import/preview$", "vote.preview", "Проверка прайса перед загрузкой", "vote", None),
     ("POST", r"^/api/admin/vote/import$", "vote.import", "Загрузка прайса для голосования", "vote", None),
     ("PATCH", r"^/api/admin/vote/settings$", "vote.settings", "Настройки голосования", "vote", None),
     ("PATCH", r"^/api/admin/vote/categories/(\d+)$", "vote.category", "Наценка категории голосования", "vote_category", "ref_vote_categories"),
