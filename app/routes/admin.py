@@ -200,6 +200,8 @@ def api_delete_category(cid):
 
 
 # ── CRUD: subcategories ────────────────────────
+_SUBCATEGORY_COLS = {'name', 'category_id', 'description', 'image', 'accent_color', 'slogan', 'sort_order', 'is_brand'}
+
 @bp.route("/api/admin/subcategories", methods=["POST"])
 def api_add_subcategory():
     d = request.json or {}
@@ -207,7 +209,13 @@ def api_add_subcategory():
         with get_db() as cur:
             cur.execute("INSERT INTO coop_subcategories (name, category_id) VALUES (%s, %s) RETURNING *",
                         (d.get("name"), d.get("category_id")))
-            result = _row_to_dict(cur.fetchone())
+            row = cur.fetchone()
+            # Everything else the form sent (description, slogan, picture,
+            # colour, brand flag) used to be dropped until the first edit
+            rest = {k: v for k, v in d.items() if k in _SUBCATEGORY_COLS and k not in ("name", "category_id")}
+            if rest:
+                row = safe_update(cur, 'coop_subcategories', _SUBCATEGORY_COLS, rest, 'id', row["id"]) or row
+            result = _row_to_dict(row)
         return jsonify(result)
     except Exception as e:
         print(f"[app/routes/admin.py] {request.method} {request.path}: {e}")
@@ -217,10 +225,9 @@ def api_add_subcategory():
 @bp.route("/api/admin/subcategories/<int:sid>", methods=["PATCH"])
 def api_update_subcategory(sid):
     d = request.json or {}
-    _COLS = {'name', 'category_id', 'description', 'image', 'accent_color', 'slogan', 'sort_order', 'is_brand'}
     try:
         with get_db() as cur:
-            row = safe_update(cur, 'coop_subcategories', _COLS, d, 'id', sid)
+            row = safe_update(cur, 'coop_subcategories', _SUBCATEGORY_COLS, d, 'id', sid)
             result = _row_to_dict(row)
         return jsonify(result)
     except Exception as e:

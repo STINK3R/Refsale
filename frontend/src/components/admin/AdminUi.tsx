@@ -1,5 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- Shared primitives and hooks are exported from this internal admin UI module. */
 import { useEffect, useState } from 'react';
+import { Image as ImageIcon, LoaderCircle, Upload, X } from 'lucide-react';
+import { adminUpload } from '../../api/adminClient';
 
 export const adminCard = 'bg-card border-2 border-ink rounded-[20px] shadow-[0_4px_0_#111]';
 export const adminInput = 'w-full min-w-0 h-11 rounded-ctl-sm border-2 border-ink/15 bg-white px-3.5 text-[13px] text-ink outline-none focus:border-ink focus:ring-2 focus:ring-sun/70';
@@ -55,4 +57,46 @@ export function dateLabel(value?: string | null) {
 export function priceLabel(value: unknown) {
   const n = Number(value);
   return Number.isFinite(n) ? `${n.toLocaleString('ru-RU')} ₽` : '—';
+}
+
+/**
+ * A picture for the admin forms (a brand's logo, a category's cover): a
+ * preview, «Загрузить» to pick a file from the device, «Убрать» to clear it.
+ * The file goes up at once; the form keeps only its /uploads/… address.
+ */
+export function AdminImageField({ label, value, onChange, prefix, onError, wide = false, allowRemoveBg = false, hint }: {
+  label: string; value: string; onChange: (url: string) => void; prefix: string;
+  onError: (message: string) => void; wide?: boolean; allowRemoveBg?: boolean; hint?: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [removeBg, setRemoveBg] = useState(false);
+  const pick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]; e.target.value = '';
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) { onError('Картинка больше 10 МБ — выберите файл поменьше'); return; }
+    setBusy(true);
+    try {
+      const res = await adminUpload(file, prefix, { removeBg: allowRemoveBg && removeBg });
+      onChange(res.url);
+      if (res.warning) onError(res.warning);
+    } catch (err) { onError((err as Error).message || 'Не удалось загрузить картинку'); }
+    setBusy(false);
+  };
+  return <div>
+    <div className="text-[10px] font-bold">{label}</div>
+    <div className="mt-1 flex items-center gap-3 rounded-ctl-sm border-2 border-ink/15 bg-white p-2">
+      <div className={`${wide ? 'w-28 h-16' : 'w-16 h-16'} shrink-0 rounded-ctl-xs border border-ink/10 overflow-hidden grid place-items-center admin-checker`}>
+        {busy ? <LoaderCircle size={18} className="animate-spin" /> : value ? <img src={value} alt="" className={`w-full h-full ${wide ? 'object-cover' : 'object-contain'}`} /> : <ImageIcon size={20} className="text-muted/60" />}
+      </div>
+      <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2">
+        <label className={`${adminPrimary} !min-h-9 !py-1 cursor-pointer ${busy ? 'opacity-50 pointer-events-none' : ''}`}>
+          <Upload size={14} />{value ? 'Заменить' : 'Загрузить'}
+          <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={(e) => void pick(e)} className="hidden" disabled={busy} />
+        </label>
+        {value && !busy && <button type="button" onClick={() => onChange('')} className={`${adminSecondary} !min-h-9 !py-1`}><X size={14} />Убрать</button>}
+        {allowRemoveBg && <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer"><input type="checkbox" checked={removeBg} onChange={(e) => setRemoveBg(e.target.checked)} className="accent-primary" />Убрать фон</label>}
+      </div>
+    </div>
+    {hint && <p className="text-[10px] text-muted mt-1">{hint}</p>}
+  </div>;
 }
