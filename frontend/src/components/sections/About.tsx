@@ -1,3 +1,4 @@
+import { isHex, readable } from '../../utils/colors';
 import { useState } from 'react';
 import { m } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
@@ -141,7 +142,7 @@ export default function About() {
                         onClick={(e) => { e.preventDefault(); navigate(`/catalog?c=${c.id}`); }}
                         className="group h-16 pl-1.5 pr-3.5 rounded-ctl-md border-2 border-ink bg-card text-[14px] font-bold text-ink flex items-center gap-3 cursor-pointer hover:-translate-y-0.5 hover:shadow-[0_3px_0_#111] transition-[translate,box-shadow]"
                       >
-                        <span className="w-[50px] h-[50px] shrink-0 rounded-[11px] overflow-hidden grid place-items-center" style={{ background: c.accent_color || '#FFE45C' }} aria-hidden="true">
+                        <span className="w-[50px] h-[50px] shrink-0 rounded-[11px] overflow-hidden grid place-items-center" style={{ background: isHex(c.accent_color) ? readable(c.accent_color!.trim(), 9) : '#FFE45C' }} aria-hidden="true">
                           <img src={c.hero_image || '/img/hero-640.webp'} alt="" loading="lazy" className="w-[115%] h-[115%] max-w-none object-contain" />
                         </span>
                         <span className="flex-1 min-w-0 leading-tight line-clamp-2">{c.name}</span>

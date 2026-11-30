@@ -15,6 +15,8 @@ export interface NewsPost {
   author_role: 'admin' | 'leader' | 'supplier';
   author_name: string;
   author_avatar?: string | null;
+  /** The picture the admin gave a post signed with another name */
+  author_avatar_url?: string | null;
   is_pinned: boolean;
   created_at: string;
   like_count: number;

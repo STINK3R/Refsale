@@ -73,6 +73,13 @@ def clean_tags(value) -> str:
     return json.dumps(tags, ensure_ascii=False)
 
 
+def clean_avatar(value) -> str:
+    url = str(value or "").strip()
+    if url.startswith("/uploads/") and ".." not in url and not re.search(r"[\s\"'<>\\]", url) and len(url) <= 300:
+        return url
+    return ""
+
+
 def _role(cur, uid):
     """'leader', 'supplier' or 'buyer' for a signed-in member; None for a guest."""
     if not uid:
@@ -330,11 +337,11 @@ def api_admin_news_create():
         return jsonify({"error": "Добавьте заголовок"}), 400
     with get_db() as cur:
         cur.execute(
-            """INSERT INTO ref_news_posts (feed, title, body, tags, media, author_role, author_name, is_pinned)
-               VALUES (%s, %s, %s, %s, %s, 'admin', %s, %s) RETURNING *""",
+            """INSERT INTO ref_news_posts (feed, title, body, tags, media, author_role, author_name, author_avatar_url, is_pinned)
+               VALUES (%s, %s, %s, %s, %s, 'admin', %s, %s, %s) RETURNING *""",
             (feed, title, sanitize_string(d.get("body") or "", 10000), clean_tags(d.get("tags")),
              clean_media(d.get("media")), sanitize_string(d.get("author_name") or "RefSale", 255) or "RefSale",
-             bool(d.get("is_pinned"))),
+             clean_avatar(d.get("author_avatar")), bool(d.get("is_pinned"))),
         )
         post = _decode(_row_to_dict(cur.fetchone()))
     return jsonify(post)
@@ -359,6 +366,10 @@ def api_admin_news_update(pid):
         sets.append("media = %s"); params.append(clean_media(d.get("media")))
     if "is_pinned" in d:
         sets.append("is_pinned = %s"); params.append(bool(d.get("is_pinned")))
+    if "author_name" in d:
+        sets.append("author_name = %s"); params.append(sanitize_string(d.get("author_name") or "", 255) or "RefSale")
+    if "author_avatar" in d:
+        sets.append("author_avatar_url = %s"); params.append(clean_avatar(d.get("author_avatar")))
     if not sets:
         return jsonify({"error": "Нечего менять"}), 400
     with get_db() as cur:

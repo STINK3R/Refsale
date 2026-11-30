@@ -180,6 +180,18 @@ export default function NewsPage() {
   );
 }
 
+/** RefSale's own posts carry the meerkat; a post signed with another name
+ *  carries the picture the admin gave it, or that name's initials. */
+function AuthorAvatar({ post }: { post: NewsPost }) {
+  const name = unescapeHtml(post.author_name).trim();
+  if (post.author_role === 'admin') {
+    if (post.author_avatar_url) return <img src={post.author_avatar_url} alt="" className="w-11 h-11 shrink-0 rounded-full border-2 border-ink bg-white object-cover" />;
+    if (!name || /^refsale$/i.test(name)) return <img src="/img/logo-meerkat.webp" alt="" className="w-11 h-11 shrink-0 rounded-full border-2 border-ink bg-sun object-contain p-1" />;
+    return <Avatar name={name} colorKey={`n${name}`} size={44} />;
+  }
+  return <Avatar name={name} url={post.author_avatar || undefined} colorKey={`u${post.author_user_id}`} size={44} />;
+}
+
 function TagChip({ tag, active, onClick }: { tag: string; active?: boolean; onClick: () => void }) {
   return (
     <button onClick={onClick} className={`shrink-0 inline-flex items-center gap-0.5 h-7 px-2.5 rounded-full border text-[12px] font-semibold cursor-pointer transition-colors ${active ? 'bg-ink border-ink text-sun' : 'bg-surface border-ink/10 text-ink/80 hover:border-ink'}`}>
@@ -224,9 +236,7 @@ function PostCard({ post, onChange, onRemoved, onTag }: { post: NewsPost; onChan
     <m.article initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: EASE }}
       className="bg-card border-2 border-ink rounded-[24px] max-sm:rounded-[20px] shadow-[0_5px_0_#111] overflow-hidden">
       <header className="flex items-center gap-3 px-6 max-sm:px-4 pt-5 max-sm:pt-4">
-        {post.author_role === 'admin'
-          ? <img src="/img/logo-meerkat.webp" alt="" className="w-11 h-11 rounded-full border-2 border-ink bg-sun object-contain p-1" />
-          : <Avatar name={unescapeHtml(post.author_name)} url={post.author_avatar || undefined} colorKey={`u${post.author_user_id}`} size={44} />}
+        <AuthorAvatar post={post} />
         <div className="min-w-0 flex-1">
           <div className="font-bold text-[14.5px] leading-tight truncate">{post.author_role === 'admin' ? unescapeHtml(post.author_name) || 'RefSale' : unescapeHtml(post.author_name)}</div>
           <div className="text-[12px] text-muted mt-0.5">{role && post.author_role !== 'admin' ? `${role} · ` : ''}{formatDate(post.created_at)}</div>
@@ -240,9 +250,10 @@ function PostCard({ post, onChange, onRemoved, onTag }: { post: NewsPost; onChan
           <p className={`mt-2.5 text-[14.5px] max-sm:text-[14px] leading-[1.65] text-ink/80 whitespace-pre-line break-words ${long && !expanded ? 'line-clamp-6' : ''}`}>{body}</p>
         )}
         {long && <button onClick={() => setExpanded((v) => !v)} className="mt-1 text-[13px] font-bold underline underline-offset-4 decoration-2 decoration-sun hover:decoration-ink cursor-pointer">{expanded ? 'Свернуть' : 'Читать полностью'}</button>}
-        {post.tags.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5">{post.tags.map((t) => <TagChip key={t} tag={t} onClick={() => onTag(t)} />)}</div>}
       </div>
       {post.media.length > 0 && <MediaGrid media={post.media} onOpen={(url) => setViewer(Math.max(0, images.indexOf(url)))} />}
+      {/* Tags after the text and pictures: they should not push the story down */}
+      {post.tags.length > 0 && <div className="px-6 max-sm:px-4 mt-3 flex flex-wrap gap-1.5">{post.tags.map((t) => <TagChip key={t} tag={t} onClick={() => onTag(t)} />)}</div>}
       <footer className="px-6 max-sm:px-4 py-3.5 mt-4 border-t border-ink/10 flex items-center gap-2">
         <button onClick={like} aria-pressed={post.liked} className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full border-2 text-[13px] font-bold tabular-nums cursor-pointer transition-colors ${post.liked ? 'bg-primary border-primary text-white' : 'bg-card border-ink/15 hover:border-ink'}`}>
           <Heart size={15} strokeWidth={2.4} fill={post.liked ? 'currentColor' : 'none'} />{post.like_count > 0 ? post.like_count : 'Нравится'}

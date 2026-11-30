@@ -1,10 +1,10 @@
 /* eslint-disable react-hooks/set-state-in-effect -- These effects start async API reads; state changes follow awaited responses. */
 import { useCallback, useEffect, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
-import { Heart, ImagePlus, LoaderCircle, MessageCircle, Pin, PinOff, Send, Trash2, X } from 'lucide-react';
+import { Heart, ImagePlus, LoaderCircle, MessageCircle, Pin, PinOff, Send, Trash2, UserRound, X } from 'lucide-react';
 import { adminRequest, adminUpload } from '../../api/adminClient';
 import type { AdminNotice } from './AdminApp';
-import { adminArea, adminCard, adminDanger, adminInput, adminPrimary, adminSecondary, AdminBadge, AdminEmpty, AdminTitle, dateLabel, useAdminTab } from './AdminUi';
+import { adminArea, adminCard, adminDanger, adminInput, adminPrimary, adminSecondary, AdminBadge, AdminEmpty, AdminImageField, AdminTitle, dateLabel, useAdminTab } from './AdminUi';
 import type { NewsComment, NewsFeed, NewsMedia, NewsPost } from '../../api/news';
 import { unescapeHtml } from '../../utils/format';
 
@@ -40,14 +40,14 @@ export default function AdminNews({ notify }: { notify: AdminNotice }) {
       <div className="space-y-4 min-w-0">
         {loading ? <div className="py-10 grid place-items-center"><LoaderCircle className="animate-spin" /></div>
           : items.length === 0 ? <AdminEmpty>В этой ленте пока нет публикаций</AdminEmpty>
-            : items.map((p) => <PostRow key={p.id} post={p} onPin={() => void pin(p)} onDelete={() => void remove(p)} notify={notify} />)}
+            : items.map((p) => <PostRow key={p.id} post={p} onPin={() => void pin(p)} onDelete={() => void remove(p)} onChanged={() => void load()} notify={notify} />)}
       </div>
     </div>
   </>;
 }
 
 function Composer({ feed, notify, onCreated }: { feed: NewsFeed; notify: AdminNotice; onCreated: () => void }) {
-  const [form, setForm] = useState({ title: '', body: '', tags: '', author_name: 'RefSale', is_pinned: false });
+  const [form, setForm] = useState({ title: '', body: '', tags: '', author_name: 'RefSale', author_avatar: '', is_pinned: false });
   const [media, setMedia] = useState<NewsMedia[]>([]);
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -67,7 +67,7 @@ function Composer({ feed, notify, onCreated }: { feed: NewsFeed; notify: AdminNo
     e.preventDefault(); setBusy(true);
     try {
       await adminRequest('/api/admin/news', { method: 'POST', body: JSON.stringify({ ...form, feed, media, tags: form.tags.split(/[,#\n]/).map((t) => t.trim()).filter(Boolean) }) });
-      setForm({ title: '', body: '', tags: '', author_name: form.author_name, is_pinned: false }); setMedia([]);
+      setForm({ title: '', body: '', tags: '', author_name: form.author_name, author_avatar: form.author_avatar, is_pinned: false }); setMedia([]);
       notify('Новость опубликована'); onCreated();
     } catch (err) { notify((err as Error).message, 'error'); }
     setBusy(false);
@@ -88,16 +88,23 @@ function Composer({ feed, notify, onCreated }: { feed: NewsFeed; notify: AdminNo
       </div>)}</div>}
     </div>
     <div className="grid grid-cols-[1fr_auto] gap-3 items-end">
-      <label className="text-[10px] font-bold">Подпись автора<input value={form.author_name} onChange={(e) => setForm({ ...form, author_name: e.target.value })} className={`${adminInput} mt-1`} /></label>
+      <label className="text-[10px] font-bold">Подпись автора<input value={form.author_name} onChange={(e) => setForm({ ...form, author_name: e.target.value })} className={`${adminInput} mt-1`} placeholder="RefSale или название раздела" /></label>
       <label className="flex items-center gap-2 text-[11px] font-bold h-11"><input type="checkbox" checked={form.is_pinned} onChange={(e) => setForm({ ...form, is_pinned: e.target.checked })} className="accent-primary" />Закрепить</label>
     </div>
+    {!/^\s*(refsale)?\s*$/i.test(form.author_name) && <AdminImageField label="Аватар подписи" value={form.author_avatar} onChange={(url) => setForm((f) => ({ ...f, author_avatar: url }))} prefix="news_author" onError={(m) => notify(m, 'error')} hint="Логотип раздела или магазина. Без него — инициалы подписи." />}
     <button disabled={busy || uploading} className={`${adminPrimary} w-full`}>{busy ? <LoaderCircle size={15} className="animate-spin" /> : <Send size={15} />}Опубликовать</button>
   </form>;
 }
 
-function PostRow({ post, onPin, onDelete, notify }: { post: NewsPost; onPin: () => void; onDelete: () => void; notify: AdminNotice }) {
+function PostRow({ post, onPin, onDelete, onChanged, notify }: { post: NewsPost; onPin: () => void; onDelete: () => void; onChanged: () => void; notify: AdminNotice }) {
   const [comments, setComments] = useState<Array<NewsComment & { email?: string }> | null>(null);
   const [open, setOpen] = useState(false);
+  const [signing, setSigning] = useState(false);
+  const [sign, setSign] = useState({ author_name: unescapeHtml(post.author_name), author_avatar: post.author_avatar_url || '' });
+  const saveSign = async () => {
+    try { await adminRequest(`/api/admin/news/${post.id}`, { method: 'PATCH', body: JSON.stringify(sign) }); notify('Подпись сохранена'); setSigning(false); onChanged(); }
+    catch (e) { notify((e as Error).message, 'error'); }
+  };
   const load = useCallback(async () => { try { setComments(await adminRequest(`/api/admin/news/${post.id}/comments`)); } catch (e) { notify((e as Error).message, 'error'); } }, [post.id, notify]);
   useEffect(() => { if (open) void load(); }, [open, load]);
   const removeComment = async (c: NewsComment) => {
@@ -115,9 +122,15 @@ function PostRow({ post, onPin, onDelete, notify }: { post: NewsPost; onPin: () 
       </div>
       <div className="flex flex-col gap-1.5 shrink-0">
         <button onClick={onPin} className={`${adminSecondary} !px-2`} title={post.is_pinned ? 'Открепить' : 'Закрепить'}>{post.is_pinned ? <PinOff size={14} /> : <Pin size={14} />}</button>
+        {post.author_role === 'admin' && <button onClick={() => setSigning((v) => !v)} className={`${adminSecondary} !px-2`} title="Подпись и аватар"><UserRound size={14} /></button>}
         <button onClick={onDelete} className={`${adminDanger} !px-2`} title="Удалить"><Trash2 size={14} /></button>
       </div>
     </div>
+    {signing && <div className="mt-3 rounded-ctl-sm bg-surface/60 p-3 space-y-2">
+      <label className="block text-[10px] font-bold">Подпись автора<input value={sign.author_name} onChange={(e) => setSign({ ...sign, author_name: e.target.value })} className={`${adminInput} mt-1 !h-10`} /></label>
+      <AdminImageField label="Аватар подписи" value={sign.author_avatar} onChange={(url) => setSign((f) => ({ ...f, author_avatar: url }))} prefix="news_author" onError={(m) => notify(m, 'error')} />
+      <div className="flex gap-2"><button onClick={() => void saveSign()} className={`${adminPrimary} !min-h-9`}>Сохранить</button><button onClick={() => setSigning(false)} className={`${adminSecondary} !min-h-9`}>Отмена</button></div>
+    </div>}
     <div className="flex items-center gap-3 mt-3 text-[11px] font-bold">
       <span className="inline-flex items-center gap-1"><Heart size={13} />{post.like_count}</span>
       <button onClick={() => setOpen((v) => !v)} className="inline-flex items-center gap-1 underline underline-offset-2"><MessageCircle size={13} />Комментарии · {post.comment_count}</button>

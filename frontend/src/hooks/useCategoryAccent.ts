@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useActiveCategory, useAppStore } from '../store';
+import { readable } from '../utils/colors';
 
 const DEFAULT_ACCENT = '#FFE45C';
 
@@ -36,8 +37,10 @@ export default function useCategoryAccent() {
   // Category colours belong to the shop; the main page keeps the brand yellow
   const inShop = useLocation().pathname === '/catalog';
   const category = inShop ? active : undefined;
-  const accent = isHex(category?.accent_color) ? category!.accent_color!.trim() : DEFAULT_ACCENT;
-  const strongSet = isHex(category?.accent_strong) ? category!.accent_strong!.trim() : '';
+  // Black text sits on both: a colour too dark for it (black, navy…) is
+  // lifted in lightness, keeping its hue, so the page always reads
+  const accent = isHex(category?.accent_color) ? readable(category!.accent_color!.trim(), 9) : DEFAULT_ACCENT;
+  const strongSet = isHex(category?.accent_strong) ? readable(category!.accent_strong!.trim(), 5.5) : '';
   useEffect(() => {
     const [h, s, l] = hexToHsl(accent);
     const edge = Math.min(0.8, Math.max(0.55, l - 0.14));

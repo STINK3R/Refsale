@@ -6,7 +6,8 @@ import {
   useAppStore, useCartStore, useNotificationStore, usePromoStore, useFavoritesStore, useActiveCategory, useAuthStore,
   priceFor, promoKey, cartKey, codesForCategory,
 } from '../../store';
-import { formatPrice } from '../../utils/format';
+import { formatPrice, unescapeHtml } from '../../utils/format';
+import { isHex, readable } from '../../utils/colors';
 import { priceInfo, availableVariants, type PriceInfo } from '../../utils/prices';
 import { askSeller, askToFind } from '../../utils/askSeller';
 import { useNewsStore } from '../../store/news';
@@ -27,6 +28,13 @@ const EASE = [0.22, 1, 0.36, 1] as const;
 const BADGES: Record<string, string> = {
   new: 'Новинка', hit: 'Бестселлер', sale: 'Выгодно', rare: 'Редкое', custom: 'Под заказ', vip: 'Premium',
 };
+
+/** The plate on a product: a preset by its code, or the admin's own words. */
+function badgeLabel(badge?: string | null): string {
+  const b = (badge || '').trim();
+  if (!b) return '';
+  return BADGES[b] || unescapeHtml(b).slice(0, 24);
+}
 
 export default function StoreCatalog() {
   const { products, subcategories, loading } = useAppStore();
@@ -233,7 +241,7 @@ export default function StoreCatalog() {
             key={activeSub.id}
             initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: EASE }}
             className="mt-8 flex items-center gap-6 max-sm:gap-4 rounded-[24px] max-sm:rounded-[20px] border-2 border-ink p-6 max-sm:p-4"
-            style={{ background: /^#[0-9a-fA-F]{6}$/.test(activeSub.accent_color?.trim() || '') ? activeSub.accent_color : 'var(--color-accent)' }}
+            style={{ background: isHex(activeSub.accent_color) ? readable(activeSub.accent_color!.trim(), 9) : 'var(--color-accent)' }}
           >
             {activeSub.image && (
               <span className="w-24 h-24 max-sm:w-16 max-sm:h-16 shrink-0 rounded-[18px] max-sm:rounded-[14px] bg-card border-2 border-ink grid place-items-center overflow-hidden p-2">
@@ -600,9 +608,9 @@ export const ProductCard = memo(function ProductCard({ product, index, onOpen, o
         </button>
         <div className="absolute top-2.5 left-2.5 right-2.5 flex justify-between items-start gap-2 pointer-events-none">
           <div className="flex flex-wrap gap-1">
-            {(unavailable || (product.badge && BADGES[product.badge])) && (
+            {(unavailable || badgeLabel(product.badge)) && (
               <span className="px-2.5 py-1 rounded-full bg-card border-2 border-ink text-[10px] font-bold uppercase tracking-[0.06em]">
-                {unavailable ? 'Нет в наличии' : BADGES[product.badge as string]}
+                {unavailable ? 'Нет в наличии' : badgeLabel(product.badge)}
               </span>
             )}
             {pct > 0 && !unavailable && <span className="px-2.5 py-1 rounded-full bg-primary text-white text-[11px] font-extrabold">−{pct}%</span>}
@@ -734,7 +742,7 @@ function ProductModal({ product, onClose, onNeedVariant }: { product: Product; o
             <div className="md:absolute md:inset-0 md:overflow-y-auto modal-scroll px-10 max-lg:px-8 max-sm:px-5 pt-9 max-sm:pt-5 pb-8">
               <div className="flex items-center gap-3 pr-12">
                 <span className="px-3 py-1 rounded-full bg-card border-2 border-ink text-[10px] font-bold uppercase tracking-[0.08em]">
-                  {product.badge && BADGES[product.badge] ? BADGES[product.badge] : 'Оригинал'}
+                  {badgeLabel(product.badge) || 'Оригинал'}
                 </span>
                 <FavoriteButton productId={product.id} />
               </div>

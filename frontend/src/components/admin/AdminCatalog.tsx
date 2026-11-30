@@ -8,6 +8,7 @@ import { adminCard, adminDanger, adminInput, adminArea, adminPrimary, adminSecon
 import type { Category, Product, ProductImage, ProductVariant, Review, Subcategory, User } from '../../types';
 import Avatar from '../ui/Avatar';
 import { unescapeHtml } from '../../utils/format';
+import { blackContrast, hexToHsl, isHex, readable, tint } from '../../utils/colors';
 
 const TABS = ['Товары', 'От поставщиков', 'Категории', 'Покупатели', 'Отзывы', 'Администраторы'];
 type ProductRow = Product & { moderation?: string; moderation_note?: string; supplier_name?: string; seller_id?: number };
@@ -132,12 +133,32 @@ function ProductEditor({ product, categories, subcategories, onClose, onSaved, n
         })}
       </section>
 
-      <label className="block text-[10px] font-bold">Плашка<input value={form.badge} onChange={(e) => update('badge', e.target.value)} className={`${adminInput} mt-1`} placeholder="Например, Хит" /></label>
+      <BadgeField value={form.badge} onChange={(v) => update('badge', v)} />
       <div className="flex flex-wrap gap-4 text-[11px] font-bold"><label className="flex items-center gap-2"><input type="checkbox" checked={form.is_available} onChange={(e) => update('is_available', e.target.checked)} className="accent-primary" />В наличии</label><label className="flex items-center gap-2"><input type="checkbox" checked={form.is_adult} onChange={(e) => update('is_adult', e.target.checked)} className="accent-primary" />18+</label><label className="flex items-center gap-2"><input type="checkbox" checked={form.requires_variant} onChange={(e) => update('requires_variant', e.target.checked)} className="accent-primary" />Обязателен вариант</label></div>
       {product && <ProductVariants productId={product.id} notify={notify} />}
       <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={onClose} className={adminSecondary}>Отмена</button><button disabled={busy} className={adminPrimary}>{busy ? <LoaderCircle className="animate-spin" size={15} /> : <Save size={15} />}Сохранить</button></div>
     </form>
   </Modal>;
+}
+
+/** The plates the storefront knows, by the code it keeps; anything else is
+ *  shown as written. «Под заказ» also asks the buyer what exactly to order. */
+const BADGE_PRESETS: Array<[string, string]> = [['new', 'Новинка'], ['hit', 'Бестселлер'], ['sale', 'Выгодно'], ['rare', 'Редкое'], ['vip', 'Premium'], ['custom', 'Под заказ']];
+
+function BadgeField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const preset = BADGE_PRESETS.find(([code, label]) => code === value || label.toLowerCase() === value.trim().toLowerCase());
+  const [own, setOwn] = useState(!!value && !preset);
+  const selected = own ? '__own' : preset ? preset[0] : '';
+  return <div className="grid sm:grid-cols-2 gap-3">
+    <label className="text-[10px] font-bold">Плашка на карточке
+      <select value={selected} onChange={(e) => { const v = e.target.value; if (v === '__own') { setOwn(true); onChange(preset ? '' : value); } else { setOwn(false); onChange(v); } }} className={`${adminInput} mt-1`}>
+        <option value="">Без плашки (в окне товара — «Оригинал»)</option>
+        {BADGE_PRESETS.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+        <option value="__own">Своя надпись…</option>
+      </select>
+    </label>
+    {own && <label className="text-[10px] font-bold">Своя надпись (до 24 знаков)<input value={value} maxLength={24} onChange={(e) => onChange(e.target.value)} className={`${adminInput} mt-1`} placeholder="Например, Лимитед" /></label>}
+  </div>;
 }
 
 /** Uploads photos into a product: which failed, and which kept their background. */
@@ -293,10 +314,51 @@ function CompareShopsPanel({ notify }: { notify: AdminNotice }) {
   </section>;
 }
 
+/** Soft background + bold accent, picked together so they always match. */
+const COLOR_PAIRS: Array<[string, string, string]> = [
+  ['Солнце', '#FFF1A8', '#FFD60A'], ['Лимон', '#FAF6C8', '#E9D94A'], ['Персик', '#FFE4CC', '#FFAD66'], ['Коралл', '#FFDDD6', '#FF8F7A'],
+  ['Пудра', '#FFE3EE', '#FF8DB8'], ['Роза', '#F8DCE7', '#E27AA3'], ['Сирень', '#EFE6FF', '#B99BFF'], ['Лаванда', '#E7E9FF', '#9AA5FF'],
+  ['Небо', '#DDEFFF', '#6FB6FF'], ['Бирюза', '#D7F5F7', '#4FCAD6'], ['Мята', '#DDF6EA', '#5ED6A0'], ['Зелень', '#E5F3D4', '#9BD46A'],
+  ['Олива', '#EEF0D7', '#BEC46F'], ['Песок', '#F4ECDF', '#D9B98C'], ['Беж', '#F5EFE8', '#C9B29A'], ['Какао', '#EDE2DA', '#B48D76'],
+  ['Туман', '#EEF1F4', '#AEB9C4'], ['Графит', '#E9E9E9', '#9C9C9C'],
+];
+
+function CategoryColors({ soft, strong, title, onChange }: { soft: string; strong: string; title: string; onChange: (soft: string, strong: string) => void }) {
+  const base = isHex(strong) ? strong : isHex(soft) ? soft : '#FFD60A';
+  // How much colour the page background keeps: 5 % — almost white, 60 % — rich
+  const strength = isHex(soft) && isHex(base) ? Math.round(100 - (hexToHsl(soft)[2] - hexToHsl(base)[2]) / Math.max(0.01, 1 - hexToHsl(base)[2]) * 100) : 25;
+  const pickBase = (hex: string, keep = strength) => { const bold = readable(hex, 5.5); onChange(tint(bold, 1 - Math.max(5, Math.min(60, keep)) / 100), bold); };
+  const tooDark = (isHex(strong) && blackContrast(strong) < 5.5) || (isHex(soft) && blackContrast(soft) < 9);
+  return <section className="rounded-ctl-md bg-surface/55 p-3 space-y-3">
+    <b className="text-[11px] block">Цвета страницы категории</b>
+    <div className="grid grid-cols-6 sm:grid-cols-9 gap-1.5">{COLOR_PAIRS.map(([name, s, b]) => {
+      const on = soft?.toUpperCase() === s && strong?.toUpperCase() === b;
+      return <button key={name} type="button" title={name} onClick={() => onChange(s, b)} className={`relative h-10 rounded-ctl-xs border-2 cursor-pointer ${on ? 'border-ink' : 'border-transparent hover:border-ink/30'}`} style={{ background: s }}>
+        <span className="absolute right-1 bottom-1 w-3.5 h-3.5 rounded-full border border-ink/20" style={{ background: b }} />
+      </button>;
+    })}</div>
+    <div className="grid sm:grid-cols-[auto_1fr] gap-3 items-center">
+      <label className="flex items-center gap-2 text-[11px] font-bold cursor-pointer">Свой цвет<input type="color" value={isHex(base) ? base : '#FFD60A'} onChange={(e) => pickBase(e.target.value)} className="h-9 w-14 rounded border border-ink/15" /></label>
+      <label className="text-[11px] font-bold">Насыщенность фона: {Math.max(5, Math.min(60, strength))}%
+        <input type="range" min={5} max={60} value={Math.max(5, Math.min(60, strength))} onChange={(e) => pickBase(base, Number(e.target.value))} className="admin-range mt-2 w-full" style={{ background: `linear-gradient(90deg, #fff, ${readable(base, 5.5)})` }} />
+      </label>
+    </div>
+    {/* How the page will look: black text on both colours */}
+    <div className="rounded-ctl-sm border border-ink/10 overflow-hidden">
+      <div className="px-3 py-2 text-[10px] font-bold uppercase tracking-wider" style={{ background: readable(isHex(strong) ? strong : '#FFD60A', 5.5) }}>Полоса контактов · активная вкладка</div>
+      <div className="px-3 py-3" style={{ background: readable(isHex(soft) ? soft : '#FFF1A8', 9) }}>
+        <div className="font-display text-[16px]">{title || 'Название категории'}</div>
+        <div className="text-[11px] text-ink/70">Так выглядит фон страницы и карточка с фото</div>
+      </div>
+    </div>
+    {tooDark && <p className="text-[10.5px] text-[#8A5A00]">Цвет слишком тёмный для чёрного текста — на сайте он будет автоматически осветлён (как в превью).</p>}
+  </section>;
+}
+
 function CategoryEditor({ category, onClose, onSaved, notify }: { category: Category | null; onClose: () => void; onSaved: () => void; notify: AdminNotice }) {
   const [form, setForm] = useState({ name: category?.name || '', description: category?.description || '', hero_image: category?.hero_image || '', slogan: category?.slogan || '', intro: category?.intro || '', request_text: category?.request_text || '', compare_label_1: category?.compare_label_1 || '', compare_label_2: category?.compare_label_2 || '', accent_color: category?.accent_color || '#FFE45C', accent_strong: category?.accent_strong || '#FAD52C', sort_order: String(category?.sort_order ?? 0) });
   const save = async (e: FormEvent) => { e.preventDefault(); try { await adminRequest(category ? `/api/admin/categories/${category.id}` : '/api/admin/categories', { method: category ? 'PATCH' : 'POST', body: JSON.stringify({ ...form, sort_order: Number(form.sort_order) }) }); notify('Категория сохранена'); onSaved(); } catch (e) { notify((e as Error).message, 'error'); } };
-  return <Modal title={category ? 'Категория' : 'Новая категория'} onClose={onClose}><form onSubmit={save} className="space-y-3"><label className="block text-[10px] font-bold">Название<input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={`${adminInput} mt-1`} /></label><label className="block text-[10px] font-bold">Краткое описание<textarea rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className={`${adminArea} mt-1`} /></label><label className="block text-[10px] font-bold">Слоган<input value={form.slogan} onChange={(e) => setForm({ ...form, slogan: e.target.value })} className={`${adminInput} mt-1`} /></label><label className="block text-[10px] font-bold">Текст вступления<textarea rows={3} value={form.intro} onChange={(e) => setForm({ ...form, intro: e.target.value })} className={`${adminArea} mt-1`} /></label><label className="block text-[10px] font-bold">Плашка запроса (если не нашли товар)<textarea rows={2} value={form.request_text} onChange={(e) => setForm({ ...form, request_text: e.target.value })} className={`${adminArea} mt-1`} /></label><div className="grid grid-cols-2 gap-3">{[['compare_label_1','Сравнение с 1'],['compare_label_2','Сравнение с 2']].map(([k,l]) => <label key={k} className="text-[10px] font-bold">{l}<input value={form[k as keyof typeof form]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} className={`${adminInput} mt-1`} /></label>)}</div><AdminImageField label="Изображение первого экрана" value={form.hero_image} onChange={(url) => setForm((f) => ({ ...f, hero_image: url }))} prefix="category" onError={(m) => notify(m, 'error')} wide /><div className="grid grid-cols-2 gap-3"><label className="text-[10px] font-bold">Цвет акцента<input type="color" value={form.accent_color} onChange={(e) => setForm({ ...form, accent_color: e.target.value })} className="mt-1 h-10 w-full" /></label><label className="text-[10px] font-bold">Яркий цвет<input type="color" value={form.accent_strong} onChange={(e) => setForm({ ...form, accent_strong: e.target.value })} className="mt-1 h-10 w-full" /></label></div><div className="flex justify-end gap-2"><button type="button" onClick={onClose} className={adminSecondary}>Отмена</button><button className={adminPrimary}><Save size={14} />Сохранить</button></div></form></Modal>;
+  return <Modal title={category ? 'Категория' : 'Новая категория'} onClose={onClose}><form onSubmit={save} className="space-y-3"><label className="block text-[10px] font-bold">Название<input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={`${adminInput} mt-1`} /></label><label className="block text-[10px] font-bold">Краткое описание<textarea rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className={`${adminArea} mt-1`} /></label><label className="block text-[10px] font-bold">Слоган<input value={form.slogan} onChange={(e) => setForm({ ...form, slogan: e.target.value })} className={`${adminInput} mt-1`} /></label><label className="block text-[10px] font-bold">Текст вступления<textarea rows={3} value={form.intro} onChange={(e) => setForm({ ...form, intro: e.target.value })} className={`${adminArea} mt-1`} /></label><label className="block text-[10px] font-bold">Плашка запроса (если не нашли товар)<textarea rows={2} value={form.request_text} onChange={(e) => setForm({ ...form, request_text: e.target.value })} className={`${adminArea} mt-1`} /></label><div className="grid grid-cols-2 gap-3">{[['compare_label_1','Сравнение с 1'],['compare_label_2','Сравнение с 2']].map(([k,l]) => <label key={k} className="text-[10px] font-bold">{l}<input value={form[k as keyof typeof form]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} className={`${adminInput} mt-1`} /></label>)}</div><AdminImageField label="Изображение первого экрана" value={form.hero_image} onChange={(url) => setForm((f) => ({ ...f, hero_image: url }))} prefix="category" onError={(m) => notify(m, 'error')} wide /><CategoryColors soft={form.accent_color} strong={form.accent_strong} title={form.name} onChange={(soft, strong) => setForm((f) => ({ ...f, accent_color: soft, accent_strong: strong }))} /><div className="flex justify-end gap-2"><button type="button" onClick={onClose} className={adminSecondary}>Отмена</button><button className={adminPrimary}><Save size={14} />Сохранить</button></div></form></Modal>;
 }
 
 function UsersPanel({ notify }: { notify: AdminNotice }) {

@@ -343,6 +343,8 @@ _COLUMNS = [
     ("coop_products", "compare_shop_2", "VARCHAR(100) DEFAULT ''"),
     ("coop_products", "compare_url_1", "TEXT DEFAULT ''"),
     ("coop_products", "compare_url_2", "TEXT DEFAULT ''"),
+    # A post the admin signs with another name («Nomeritarif») gets its own picture
+    ("ref_news_posts", "author_avatar_url", "TEXT DEFAULT ''"),
 ]
 
 _INDEXES = [
@@ -375,6 +377,8 @@ _INDEXES = [
 # the card's cover takes the star, else the first one, and a product with no
 # cover gets it.
 _REPAIRS = [
+    # A product's plate can be the admin's own words, not only a preset code
+    "ALTER TABLE coop_products ALTER COLUMN badge TYPE VARCHAR(40)",
     """UPDATE coop_product_images i SET is_main = TRUE
        FROM (SELECT DISTINCT ON (g.product_id) g.id, g.product_id
              FROM coop_product_images g JOIN coop_products p ON p.id = g.product_id

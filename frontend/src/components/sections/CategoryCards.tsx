@@ -1,3 +1,4 @@
+import { isHex, readable } from '../../utils/colors';
 import { useMemo } from 'react';
 import { m } from 'framer-motion';
 import { ArrowRight } from 'lucide-react';
@@ -40,7 +41,7 @@ export default function CategoryCards({ onOpen }: { onOpen: (id: number) => void
             transition={{ duration: 0.6, delay: i * 0.06, ease: EASE }}
             onClick={(e) => { e.preventDefault(); onOpen(c.id); }}
             className="group relative flex flex-col justify-start text-left rounded-[28px] max-sm:rounded-[20px] border-2 border-ink overflow-hidden aspect-[4/5] max-sm:aspect-[3/4] cursor-pointer hover:-translate-y-1 hover:shadow-[0_6px_0_#111] transition-[translate,box-shadow] duration-300"
-            style={{ background: `radial-gradient(ellipse at 60% 30%, #fff 0%, ${c.accent_color || DEFAULT_ACCENT} 62%)` }}
+            style={{ background: `radial-gradient(ellipse at 60% 30%, #fff 0%, ${c.accent_color && isHex(c.accent_color) ? readable(c.accent_color, 9) : DEFAULT_ACCENT} 62%)` }}
           >
             <div className="relative z-[1] p-5 max-sm:p-3.5">
               <div className="font-display text-[22px] max-sm:text-[16px] leading-tight text-ink">{c.name}</div>
