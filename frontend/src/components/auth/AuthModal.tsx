@@ -7,6 +7,8 @@ import { squareAvatar } from '../../utils/avatar';
 import { ConsentChecks } from '../profile/ConsentGate';
 
 const emailValid = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+/** «Анна» from «Анна Петрова»; an account without a name gets no name. */
+const firstName = (full?: string | null) => (full || '').trim().split(/\s+/)[0] || 'друг';
 
 /**
  * Login and instant registration. No address, no email code and no admin
@@ -46,7 +48,8 @@ export default function AuthModal() {
     if (password.length < 6) { setError('Пароль — минимум 6 символов'); return; }
     if (!consentPd) { setError('Отметьте согласие на обработку персональных данных'); return; }
     setLoading(true);
-    const res = await storeRegister({ full_name: name.trim(), email: email.trim(), password, phone: phone.trim(), consent_pd: true, consent_marketing: consentMarketing });
+    const res = await storeRegister({ full_name: name.trim(), email: email.trim(), password, phone: phone.trim(), consent_pd: true, consent_marketing: consentMarketing })
+      .catch(() => ({ error: 'Нет связи с сервером — попробуйте ещё раз', user: undefined, exists: false }));
     setLoading(false);
     if (res.exists) { switchTab('login'); setError('Этот email уже зарегистрирован — войдите с паролем'); return; }
     if (!res.user) { setError(res.error || 'Не удалось зарегистрироваться'); return; }
@@ -58,7 +61,7 @@ export default function AuthModal() {
         if (url && !(await setAvatar(url, true))) user = { ...user, avatar_url: url };
       } catch { /* the account is made; the picture can be set in the profile */ }
     }
-    show(`Добро пожаловать, ${user.full_name.split(' ')[0]}`);
+    show(`Добро пожаловать, ${firstName(user.full_name)}`);
     closeKeepingCallback();
     setUser(user);
   };
@@ -70,7 +73,7 @@ export default function AuthModal() {
     const res = await loginUser(email.trim(), password);
     setLoading(false);
     if (!res.user) { setError(res.error || 'Не удалось войти'); return; }
-    show(`С возвращением, ${res.user.full_name.split(' ')[0]}`);
+    show(`С возвращением, ${firstName(res.user.full_name)}`);
     closeKeepingCallback();
     setUser(res.user);
   };

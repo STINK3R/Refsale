@@ -133,9 +133,18 @@ function App() {
     authParams.delete('next');
     setAuthParams(authParams, { replace: true });
     const go = () => window.location.assign(next);
-    if (useAuthStore.getState().user) { go(); return; }
-    runAfterAuth(go);
-    useAuthStore.getState().openAuth(tab, 'Войдите аккаунтом RefSale — и откроется кооператив. Аккаунт один на оба сайта.');
+    const ask = () => {
+      runAfterAuth(go);
+      useAuthStore.getState().openAuth(tab, 'Войдите аккаунтом RefSale — и откроется кооператив. Аккаунт один на оба сайта.');
+    };
+    // The cooperative sends here when it does not take this browser's sign-in.
+    // A saved account is checked first: one whose token has run out would
+    // otherwise be sent straight back, and the two sites bounce the visitor.
+    if (useAuthStore.getState().user) {
+      void useAuthStore.getState().refreshUser().then((ok) => (ok ? go() : ask()));
+      return;
+    }
+    ask();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -188,8 +197,11 @@ function App() {
         <CartSidebar />
         <CheckoutModal />
         <ProfileModal />
-        {userId && <ConsentGate />}
       </Suspense>
+      {/* Its own boundary: it appears with the sign-in, and while its code
+          loads, a shared boundary held the sign-in window as it was — the
+          button spinning — until the page was reloaded */}
+      {userId && <Suspense fallback={null}><ConsentGate /></Suspense>}
       <CookieBanner />
       <Notification />
       {supportOpened && <Suspense fallback={null}><SupportChatModal /></Suspense>}

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { Category, Subcategory, Product, ProductVariant, User, CartItem, Review } from '../types';
-import { fetchCatalog, fetchSettings, fetchUserById, fetchReviews, validateStorePromo, forgetStorePromo } from '../api/client';
+import { fetchCatalog, fetchSettings, fetchOwnUser, fetchReviews, validateStorePromo, forgetStorePromo } from '../api/client';
 import { getToken, clearToken } from '../api/authToken';
 import { forgetPushDevice } from './pwa';
 
@@ -81,7 +81,8 @@ interface AuthState {
   openForgotPassword: () => void;
   closeForgotPassword: () => void;
   logout: () => void;
-  refreshUser: () => Promise<void>;
+  /** Re-reads the account; true while someone is signed in afterwards. */
+  refreshUser: () => Promise<boolean>;
 }
 
 const USER_KEY = 'refsale_user';
@@ -92,6 +93,8 @@ const savedUser = (() => {
 // Called once auth succeeds — e.g. continue to checkout after a quick sign-up.
 let afterAuth: (() => void) | null = null;
 export function runAfterAuth(fn: () => void) { afterAuth = fn; }
+// One check at a time: the page start and the cooperative's sign-in ask together
+let refreshing: Promise<boolean> | null = null;
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: savedUser,
@@ -123,19 +126,31 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     clearToken();
     set({ user: null });
   },
-  refreshUser: async () => {
-    const { user } = get();
-    if (!user?.id) return;
-    if (!getToken()) {
-      localStorage.removeItem(USER_KEY);
-      set({ user: null });
-      return;
-    }
-    const fresh = await fetchUserById(user.id);
-    if (fresh) {
-      localStorage.setItem(USER_KEY, JSON.stringify(fresh));
-      set({ user: fresh });
-    }
+  refreshUser: () => {
+    if (refreshing) return refreshing;
+    refreshing = (async () => {
+      const { user } = get();
+      if (!user?.id) return false;
+      if (!getToken()) {
+        localStorage.removeItem(USER_KEY);
+        set({ user: null });
+        return false;
+      }
+      const res = await fetchOwnUser(user.id);
+      // A token that has run out used to leave the saved account in place:
+      // the site looked signed in while every request failed, and the
+      // cooperative's sign-in sent the visitor back and forth (see App).
+      if (res.expired) {
+        if (get().user?.id === user.id) get().logout();
+        return false;
+      }
+      if (res.user && get().user?.id === user.id) {
+        localStorage.setItem(USER_KEY, JSON.stringify(res.user));
+        set({ user: res.user });
+      }
+      return !!get().user;
+    })().finally(() => { refreshing = null; });
+    return refreshing;
   },
 }));
 

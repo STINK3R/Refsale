@@ -55,12 +55,20 @@ export async function updateUser(id: number, updates: Partial<User & { password?
   }
 }
 
-export async function fetchUserById(id: number): Promise<User | null> {
+/**
+ * The signed-in account, fresh. `expired`: the server no longer takes this
+ * browser's token (30 days passed, the password changed, the account went) —
+ * as opposed to a failed request, after which the saved account stays.
+ */
+export async function fetchOwnUser(id: number): Promise<{ user?: User; expired?: boolean }> {
   try {
-    const d = await _api<{ user: User }>(`/api/user/${id}`);
-    return d.user || null;
+    const res = await fetch(`${API_BASE}/api/user/${id}`);
+    if (res.status === 401 || res.status === 403 || res.status === 404) return { expired: true };
+    if (!res.ok) return {};
+    const d = await res.json();
+    return d.user ? { user: d.user } : {};
   } catch {
-    return null;
+    return {};
   }
 }
 
