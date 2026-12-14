@@ -728,13 +728,14 @@ def store_create_order():
 
             pids = list({pid for pid, _ in wanted})
             cur.execute(
-                "SELECT id, name, category_id, price, promo_price, is_available, image_url, "
+                "SELECT id, name, category_id, price, promo_price, purchase_price, is_available, image_url, "
                 "COALESCE(moderation, 'approved') AS moderation FROM coop_products WHERE id = ANY(%s)",
                 (pids,)
             )
             products = {row["id"]: row for row in cur.fetchall()}
             cur.execute(
-                "SELECT id, product_id, label, price, promo_price, is_available FROM ref_product_variants WHERE product_id = ANY(%s)",
+                "SELECT id, product_id, label, price, promo_price, purchase_price, is_available "
+                "FROM ref_product_variants WHERE product_id = ANY(%s)",
                 (pids,)
             )
             variants: dict = {}
@@ -742,6 +743,7 @@ def store_create_order():
                 variants[row["id"]] = row
             has_variants = {row["product_id"] for row in variants.values()}
             items, total, discount = [], 0.0, 0.0
+            costs = []  # (product, variant, purchase price) — for the order report
             covered: dict = {}  # promo id → value of the items it covers
             for (pid, vid), qty in wanted.items():
                 p = products.get(pid)
@@ -769,6 +771,11 @@ def store_create_order():
                     covered[used["id"]] = covered.get(used["id"], 0.0) + base * qty
                 if vid is not None:
                     line["variant_id"] = vid
+                cost = priced.get("purchase_price") if priced is not p else None
+                if cost is None:
+                    cost = p.get("purchase_price")
+                if cost is not None:
+                    costs.append((pid, vid, cost))
                 if (pid, vid) in notes:
                     line["variant_comment"] = notes[(pid, vid)]
                 items.append(line)
@@ -807,6 +814,11 @@ def store_create_order():
                  contact_method, first_coupon_code or None)
             )
             order = _row_to_dict(cur.fetchone())
+            for pid, vid, cost in costs:
+                cur.execute(
+                    "INSERT INTO ref_order_costs (order_id, product_id, variant_id, purchase_price) VALUES (%s, %s, %s, %s)",
+                    (order["id"], pid, vid, cost),
+                )
             if first_coupon:
                 cur.execute(
                     "UPDATE ref_first_purchase_coupons SET used_order_id = %s WHERE user_id = %s AND code = %s",
@@ -1116,6 +1128,48 @@ def admin_store_orders():
         return jsonify([])
 
 
+@bp.route("/api/admin/store/orders/report")
+def admin_store_orders_report():
+    """Orders of a period: totals as JSON, or the PDF (format=pdf) with the
+    purchase list (no markup) and the orders list (with markup)."""
+    from datetime import date, datetime, timedelta
+    from flask import Response
+    from .. import order_report
+
+    def _day(v, default):
+        try:
+            return date.fromisoformat(v) if v else default
+        except ValueError:
+            return None
+
+    today = datetime.now(order_report.TZ).date()
+    d_from = _day(request.args.get("from"), today.replace(day=1))
+    d_to = _day(request.args.get("to"), today)
+    if not d_from or not d_to:
+        return jsonify({"error": "Даты — в виде ГГГГ-ММ-ДД"}), 400
+    if d_from > d_to:
+        return jsonify({"error": "Начало периода позже конца"}), 400
+    if d_to - d_from > timedelta(days=731):
+        return jsonify({"error": "Период — не больше двух лет"}), 400
+    scope = request.args.get("scope") or "active"
+    if scope not in order_report.SCOPES:
+        scope = "active"
+    try:
+        with get_db() as cur:
+            data = order_report.collect(cur, d_from, d_to, scope)
+        if request.args.get("format") != "pdf":
+            return jsonify(order_report.summary(data))
+        pdf = order_report.render_pdf(data)
+        name = f"refsale-orders-{d_from.isoformat()}_{d_to.isoformat()}.pdf"
+        return Response(pdf, mimetype="application/pdf", headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "Cache-Control": "no-store",
+        })
+    except Exception as e:
+        print(f"[/api/admin/store/orders/report] {e}")
+        return jsonify({"error": "Не удалось собрать отчёт"}), 500
+
+
 @bp.route("/api/admin/store/orders/unread-count")
 def admin_store_order_attention_count():
     """Return the unread-reply count and the broader order queue count.
@@ -1227,8 +1281,9 @@ def admin_store_products():
     try:
         with get_db() as cur:
             cur.execute("""
-                SELECT p.id, p.name, p.price, p.promo_price, p.image_url, p.is_available,
-                       p.category_id, c.name AS category_name
+                SELECT p.id, p.name, p.price, p.promo_price, p.purchase_price, p.image_url, p.is_available,
+                       p.category_id, c.name AS category_name,
+                       EXISTS (SELECT 1 FROM ref_product_variants v WHERE v.product_id = p.id) AS has_variants
                 FROM coop_products p LEFT JOIN coop_categories c ON c.id = p.category_id
                 ORDER BY c.name NULLS LAST, p.name
             """)
@@ -1259,6 +1314,11 @@ def admin_store_update_product(pid):
             if promo is not None and promo <= 0:
                 return jsonify({"error": "Цена по промокоду должна быть больше нуля"}), 400
             sets.append("promo_price = %s"); params.append(promo)
+        if "purchase_price" in d:
+            cost = _num(d["purchase_price"])
+            if cost is not None and (cost <= 0 or cost > MAX_PRICE):
+                return jsonify({"error": "Цена закупки должна быть больше нуля"}), 400
+            sets.append("purchase_price = %s"); params.append(cost)
         if "is_available" in d:
             sets.append("is_available = %s"); params.append(bool(d["is_available"]))
     except (TypeError, ValueError):
@@ -1267,7 +1327,7 @@ def admin_store_update_product(pid):
         return jsonify({"error": "Нечего обновлять"}), 400
     try:
         with get_db() as cur:
-            cur.execute(f"UPDATE coop_products SET {', '.join(sets)} WHERE id = %s RETURNING id, name, price, promo_price, is_available",
+            cur.execute(f"UPDATE coop_products SET {', '.join(sets)} WHERE id = %s RETURNING id, name, price, promo_price, purchase_price, is_available",
                         (*params, pid))
             row = cur.fetchone()
             if not row:
@@ -1323,10 +1383,11 @@ def admin_save_product_variants(pid):
                 "promo_price": _num(v.get("promo_price")),
                 "compare_price_1": _num(v.get("compare_price_1")),
                 "compare_price_2": _num(v.get("compare_price_2")),
+                "purchase_price": _num(v.get("purchase_price")),
                 "is_available": v.get("is_available") is not False,
                 "sort_order": i,
             }
-            for f in ("promo_price", "compare_price_1", "compare_price_2"):
+            for f in ("promo_price", "compare_price_1", "compare_price_2", "purchase_price"):
                 if row[f] is not None and (row[f] <= 0 or row[f] > MAX_PRICE):
                     row[f] = None
             clean.append(row)
@@ -1345,19 +1406,21 @@ def admin_save_product_variants(pid):
             )
             for r in clean:
                 vals = (r["label"], r["price"], r["promo_price"], r["compare_price_1"],
-                        r["compare_price_2"], r["is_available"], r["sort_order"])
+                        r["compare_price_2"], r["purchase_price"], r["is_available"], r["sort_order"])
                 if r["id"]:
                     cur.execute(
                         """UPDATE ref_product_variants SET label = %s, price = %s, promo_price = %s,
-                               compare_price_1 = %s, compare_price_2 = %s, is_available = %s, sort_order = %s
+                               compare_price_1 = %s, compare_price_2 = %s, purchase_price = %s,
+                               is_available = %s, sort_order = %s
                            WHERE id = %s AND product_id = %s""",
                         (*vals, r["id"], pid)
                     )
                 else:
                     cur.execute(
                         """INSERT INTO ref_product_variants
-                           (label, price, promo_price, compare_price_1, compare_price_2, is_available, sort_order, product_id)
-                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                           (label, price, promo_price, compare_price_1, compare_price_2, purchase_price,
+                            is_available, sort_order, product_id)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                         (*vals, pid)
                     )
             cur.execute("SELECT * FROM ref_product_variants WHERE product_id = %s ORDER BY sort_order, id", (pid,))

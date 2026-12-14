@@ -239,6 +239,14 @@ _TABLES = [
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY (item_id, user_id)
     )""",
+    # What each line of an order cost the shop, as it stood when the order was
+    # placed. Kept apart from the order's items, which the buyer reads.
+    """CREATE TABLE IF NOT EXISTS ref_order_costs (
+        order_id INTEGER NOT NULL REFERENCES coop_orders(id) ON DELETE CASCADE,
+        product_id INTEGER NOT NULL,
+        variant_id INTEGER DEFAULT NULL,
+        purchase_price NUMERIC(12,2) NOT NULL
+    )""",
 ]
 
 # (table, column, definition) — added after the tables above exist.
@@ -345,6 +353,10 @@ _COLUMNS = [
     ("coop_products", "compare_url_2", "TEXT DEFAULT ''"),
     # A post the admin signs with another name («Nomeritarif») gets its own picture
     ("ref_news_posts", "author_avatar_url", "TEXT DEFAULT ''"),
+    # What the shop pays for an item (admin only, never in the catalog): the
+    # order report sums it against what the buyers paid. A variant's own wins.
+    ("coop_products", "purchase_price", "NUMERIC(12,2) DEFAULT NULL"),
+    ("ref_product_variants", "purchase_price", "NUMERIC(12,2) DEFAULT NULL"),
 ]
 
 _INDEXES = [
@@ -353,6 +365,7 @@ _INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_ref_promos_leader ON ref_promos(leader_id)",
     "CREATE INDEX IF NOT EXISTS idx_orders_leader ON coop_orders(leader_id)",
     "CREATE INDEX IF NOT EXISTS idx_orders_user ON coop_orders(user_id)",
+    "CREATE INDEX IF NOT EXISTS idx_order_costs_order ON ref_order_costs(order_id)",
     "CREATE INDEX IF NOT EXISTS idx_tickets_leader ON coop_support_tickets(leader_id)",
     "CREATE INDEX IF NOT EXISTS idx_status_log_order ON ref_order_status_log(order_id)",
     "CREATE INDEX IF NOT EXISTS idx_order_supplier_steps_supplier ON ref_order_supplier_steps(supplier_id, updated_at DESC)",

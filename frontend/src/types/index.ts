@@ -28,6 +28,8 @@ export interface ProductVariant {
   has_promo_price?: boolean;
   compare_price_1?: number | null;
   compare_price_2?: number | null;
+  /** What the shop pays (admin only, never in the catalog) */
+  purchase_price?: number | null;
   is_available?: boolean;
 }
 
@@ -59,6 +61,8 @@ export interface Product {
   has_promo_price?: boolean;
   compare_price_1?: number | null;
   compare_price_2?: number | null;
+  /** What the shop pays (admin only, never in the catalog) */
+  purchase_price?: number | null;
   /** The shop of each comparison price (empty: the category's) and a link
    *  to the item on its site */
   compare_shop_1?: string | null;

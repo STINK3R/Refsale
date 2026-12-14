@@ -1,8 +1,8 @@
 /* eslint-disable react-hooks/set-state-in-effect -- These effects start async API reads; state changes follow awaited responses. */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
-import { Check, LoaderCircle, Paperclip, Plus, RefreshCw, Save, Send, Trash2, X } from 'lucide-react';
-import { adminRequest, adminUpload } from '../../api/adminClient';
+import { Check, FileDown, LoaderCircle, Paperclip, Plus, RefreshCw, Save, Send, Trash2, X } from 'lucide-react';
+import { adminDownload, adminRequest, adminUpload } from '../../api/adminClient';
 import type { AdminNotice } from './AdminApp';
 import { adminCard, adminDanger, adminInput, adminArea, adminPrimary, adminSecondary, AdminBadge, AdminEmpty, AdminTitle, dateLabel, priceLabel, useAdminTab, useEscape } from './AdminUi';
 import type { OrderChatMessage, Category, Product, OrderItem } from '../../types';
@@ -32,6 +32,7 @@ function OrdersPanel({ notify }: AdminStoreProps) {
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<StoreOrder | null>(null);
   const [loading, setLoading] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
     try { setOrders(await adminRequest<StoreOrder[]>(`/api/admin/store/orders${filter ? `?status=${encodeURIComponent(filter)}` : ''}`)); }
@@ -44,7 +45,8 @@ function OrdersPanel({ notify }: AdminStoreProps) {
     return q ? orders.filter((o) => [o.id, o.full_name, o.phone, o.user_email, o.promo_code, o.promo_codes].some((v) => String(v || '').toLocaleLowerCase('ru-RU').includes(q))) : orders;
   }, [orders, query]);
   return <>
-    <AdminTitle title="Заказы магазина" detail="Заказ и вся переписка с покупателем собраны в одном месте." action={<button onClick={() => void load()} className={adminSecondary}><RefreshCw size={15} className={loading ? 'animate-spin' : ''} />Обновить</button>} />
+    <AdminTitle title="Заказы магазина" detail="Заказ и вся переписка с покупателем собраны в одном месте." action={<div className="flex gap-2 flex-wrap"><button onClick={() => setReportOpen((v) => !v)} aria-expanded={reportOpen} className={reportOpen ? adminPrimary : adminSecondary}><FileDown size={15} />Выгрузка за период</button><button onClick={() => void load()} className={adminSecondary}><RefreshCw size={15} className={loading ? 'animate-spin' : ''} />Обновить</button></div>} />
+    {reportOpen && <OrdersReport notify={notify} />}
     <div className="flex gap-2 flex-wrap mb-4">
       <select value={filter} onChange={(e) => setFilter(e.target.value)} className={`${adminInput} !w-auto`} aria-label="Статус заказа"><option value="">Все статусы</option>{Object.entries(ORDER_STATES).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select>
       <input value={query} onChange={(e) => setQuery(e.target.value)} className={`${adminInput} max-w-[420px]`} placeholder="Имя, телефон, почта, промокод или номер" />
@@ -262,29 +264,90 @@ function LeadersPanel({ notify }: AdminStoreProps) {
   </>;
 }
 
+type ReportSummary = { orders_count: number; sales_total: number; cost_total: number; margin: number; missing_qty: number; estimated: boolean; truncated: boolean; positions: number };
+const REPORT_SCOPES: Array<[string, string]> = [['active', 'Все, кроме отменённых'], ['paid', 'Оплаченные (принят и дальше)'], ...Object.entries(ORDER_STATES)];
+const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function reportPreset(kind: 'month' | 'last-month' | 'week'): [string, string] {
+  const now = new Date();
+  if (kind === 'week') return [isoDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)), isoDay(now)];
+  if (kind === 'last-month') return [isoDay(new Date(now.getFullYear(), now.getMonth() - 1, 1)), isoDay(new Date(now.getFullYear(), now.getMonth(), 0))];
+  return [isoDay(new Date(now.getFullYear(), now.getMonth(), 1)), isoDay(now)];
+}
+
+/**
+ * The orders of a period as a PDF: the purchase list (what the shop pays,
+ * without markup) and the orders list (what buyers paid, with markup).
+ */
+function OrdersReport({ notify }: AdminStoreProps) {
+  const [[from, to], setRange] = useState<[string, string]>(() => reportPreset('month'));
+  const [scope, setScope] = useState('active');
+  const [sum, setSum] = useState<ReportSummary | null>(null);
+  const [busy, setBusy] = useState<'' | 'sum' | 'pdf'>('');
+  const query = `from=${from}&to=${to}&scope=${encodeURIComponent(scope)}`;
+  useEffect(() => {
+    if (!from || !to) return;
+    let live = true;
+    setBusy('sum');
+    adminRequest<ReportSummary>(`/api/admin/store/orders/report?${query}`)
+      .then((r) => { if (live) setSum(r); })
+      .catch((e) => { if (live) { setSum(null); notify((e as Error).message, 'error'); } })
+      .finally(() => { if (live) setBusy(''); });
+    return () => { live = false; };
+  }, [query, from, to, notify]);
+  const download = async () => {
+    setBusy('pdf');
+    try { await adminDownload(`/api/admin/store/orders/report?${query}&format=pdf`, `refsale-orders-${from}_${to}.pdf`); }
+    catch (e) { notify((e as Error).message, 'error'); }
+    setBusy('');
+  };
+  const cards: Array<[string, string, boolean?]> = sum ? [
+    ['Заказов', String(sum.orders_count)],
+    ['Сумма заказов, с наценкой', priceLabel(sum.sales_total)],
+    ['Закупка, без наценки', priceLabel(sum.cost_total)],
+    ['Наценка', priceLabel(sum.margin), true],
+  ] : [];
+  return <section className={`${adminCard} p-5 mb-4`} aria-label="Выгрузка заказов за период">
+    <div className="flex flex-wrap items-end gap-3">
+      <label className="flex flex-col text-[10px] font-bold">С<input type="date" value={from} max={to} onChange={(e) => setRange([e.target.value, to])} className={`${adminInput} mt-1 !w-[160px]`} /></label>
+      <label className="flex flex-col text-[10px] font-bold">По<input type="date" value={to} min={from} onChange={(e) => setRange([from, e.target.value])} className={`${adminInput} mt-1 !w-[160px]`} /></label>
+      <label className="flex flex-col text-[10px] font-bold">Заказы<select value={scope} onChange={(e) => setScope(e.target.value)} className={`${adminInput} mt-1 !w-auto`}>{REPORT_SCOPES.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+      <div className="flex gap-1.5 flex-wrap pb-0.5">{([['week', '7 дней'], ['month', 'Этот месяц'], ['last-month', 'Прошлый месяц']] as const).map(([k, label]) => <button key={k} type="button" onClick={() => setRange(reportPreset(k))} className={`${adminSecondary} !min-h-8 !py-1 !px-3`}>{label}</button>)}</div>
+      <button type="button" onClick={() => void download()} disabled={!!busy || !sum?.orders_count} className={`${adminPrimary} ml-auto`}>{busy === 'pdf' ? <LoaderCircle size={15} className="animate-spin" /> : <FileDown size={15} />}Скачать PDF</button>
+    </div>
+    <div className="grid grid-cols-4 max-md:grid-cols-2 gap-2.5 mt-4">
+      {sum ? cards.map(([label, value, accent]) => <div key={label} className={`rounded-ctl-sm border-2 border-ink/15 px-3.5 py-3 ${accent ? 'bg-sun-soft' : 'bg-surface/60'}`}><div className="text-[10px] text-muted font-bold">{label}</div><div className="font-display text-[19px] tabular-nums mt-0.5">{value}</div></div>)
+        : <div className="col-span-4 max-md:col-span-2 text-[12px] text-muted">{busy ? 'Считаем…' : 'Выберите период'}</div>}
+    </div>
+    {sum && sum.missing_qty > 0 && <p className="mt-3 text-[12px] text-primary-dark font-semibold">У {sum.missing_qty} шт. товаров нет цены закупки — они не вошли в закупку и наценку. Её можно указать во вкладке «Цены» или в карточке товара.</p>}
+    {sum?.estimated && <p className="mt-1.5 text-[11px] text-muted">Часть заказов сделана до того, как указали цену закупки: для них взята цена закупки, которая стоит сейчас (в PDF отмечено звёздочкой).</p>}
+    <p className="mt-2 text-[11px] text-muted">В PDF два списка: закупка по позициям без наценки и все заказы с наценкой.</p>
+  </section>;
+}
+
 function PricesPanel({ notify }: AdminStoreProps) {
   const [products, setProducts] = useState<Array<Record<string, unknown>>>([]);
-  const [draft, setDraft] = useState<Record<number, { price: string; promo_price: string; is_available: boolean }>>({});
+  const [draft, setDraft] = useState<Record<number, { price: string; promo_price: string; purchase_price: string; is_available: boolean }>>({});
   const load = useCallback(async () => {
     try {
       const rows = await adminRequest<Array<Record<string, unknown>>>('/api/admin/store/products'); setProducts(rows);
-      setDraft(Object.fromEntries(rows.map((p) => [Number(p.id), { price: String(p.price ?? ''), promo_price: String(p.promo_price ?? ''), is_available: p.is_available !== false }])));
+      setDraft(Object.fromEntries(rows.map((p) => [Number(p.id), { price: String(p.price ?? ''), promo_price: String(p.promo_price ?? ''), purchase_price: String(p.purchase_price ?? ''), is_available: p.is_available !== false }])));
     } catch (e) { notify((e as Error).message, 'error'); }
   }, [notify]);
   useEffect(() => { void load(); }, [load]);
   const save = async (id: number) => {
     const d = draft[id]; if (!d) return;
-    try { await adminRequest(`/api/admin/store/products/${id}`, { method: 'PATCH', body: JSON.stringify({ price: d.price, promo_price: d.promo_price || null, is_available: d.is_available }) }); notify('Цены сохранены'); await load(); }
+    try { await adminRequest(`/api/admin/store/products/${id}`, { method: 'PATCH', body: JSON.stringify({ price: d.price, promo_price: d.promo_price || null, purchase_price: d.purchase_price || null, is_available: d.is_available }) }); notify('Цены сохранены'); await load(); }
     catch (e) { notify((e as Error).message, 'error'); }
   };
   return <>
-    <AdminTitle title="Цены магазина" detail="Базовая цена и цена для держателей промокода." />
+    <AdminTitle title="Цены магазина" detail="Базовая цена, цена для держателей промокода и цена закупки — она видна только здесь и нужна для отчёта по заказам." />
     {products.length === 0 ? <AdminEmpty>Товаров нет</AdminEmpty> : <div className={`${adminCard} overflow-hidden`}>
-      <div className="grid grid-cols-[minmax(0,1.4fr)_130px_150px_100px_90px] gap-3 px-4 py-3 bg-surface text-[10px] font-bold uppercase tracking-[.1em] text-muted max-md:hidden"><span>Товар</span><span>Цена</span><span>По промокоду</span><span>В наличии</span><span /></div>
-      {products.map((p) => { const id = Number(p.id); const d = draft[id] || { price: '', promo_price: '', is_available: true }; return <div key={id} className="grid grid-cols-[minmax(0,1.4fr)_130px_150px_100px_90px] max-md:grid-cols-2 gap-3 p-4 border-t border-ink/10 items-center">
+      <div className="grid grid-cols-[minmax(0,1.4fr)_120px_130px_130px_90px_110px] gap-3 px-4 py-3 bg-surface text-[10px] font-bold uppercase tracking-[.1em] text-muted max-md:hidden"><span>Товар</span><span>Цена</span><span>По промокоду</span><span>Закупка</span><span>В наличии</span><span /></div>
+      {products.map((p) => { const id = Number(p.id); const d = draft[id] || { price: '', promo_price: '', purchase_price: '', is_available: true }; return <div key={id} className="grid grid-cols-[minmax(0,1.4fr)_120px_130px_130px_90px_110px] max-md:grid-cols-2 gap-3 p-4 border-t border-ink/10 items-center">
         <div className="min-w-0"><div className="font-bold text-[13px] truncate">{String(p.name)}</div><div className="text-[10px] text-muted">{String(p.category_name || '')}</div></div>
         <input type="number" value={d.price} onChange={(e) => setDraft((v) => ({ ...v, [id]: { ...d, price: e.target.value } }))} className={`${adminInput} !h-9`} aria-label={`Цена ${String(p.name)}`} />
         <input type="number" value={d.promo_price} onChange={(e) => setDraft((v) => ({ ...v, [id]: { ...d, promo_price: e.target.value } }))} className={`${adminInput} !h-9`} aria-label={`Цена по промокоду ${String(p.name)}`} />
+        <input type="number" value={d.purchase_price} onChange={(e) => setDraft((v) => ({ ...v, [id]: { ...d, purchase_price: e.target.value } }))} placeholder={p.has_variants ? 'варианты' : ''} title={p.has_variants ? 'У товара есть варианты: своя закупка варианта главнее, эта — для вариантов без неё' : undefined} className={`${adminInput} !h-9`} aria-label={`Цена закупки ${String(p.name)}`} />
         <input type="checkbox" checked={d.is_available} onChange={(e) => setDraft((v) => ({ ...v, [id]: { ...d, is_available: e.target.checked } }))} className="w-5 h-5 accent-primary" aria-label="В наличии" />
         <button onClick={() => void save(id)} className={`${adminPrimary} !h-9 !px-3`}><Save size={14} />Сохранить</button>
       </div>; })}

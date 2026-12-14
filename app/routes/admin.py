@@ -247,7 +247,7 @@ def api_delete_subcategory(sid):
 
 
 # ── CRUD: products ─────────────────────────────
-_PRODUCT_COLS = {'name', 'price', 'promo_price', 'compare_price_1', 'compare_price_2', 'description',
+_PRODUCT_COLS = {'name', 'price', 'promo_price', 'compare_price_1', 'compare_price_2', 'purchase_price', 'description',
                  'category_id', 'subcategory_id', 'badge', 'image_url', 'is_available', 'is_adult',
                  'requires_variant', 'compare_shop_1', 'compare_shop_2', 'compare_url_1', 'compare_url_2'}
 
@@ -266,7 +266,7 @@ def _clean_compare_fields(d: dict):
     return None
 
 # Empty price fields mean "no such price", not zero.
-_OPTIONAL_PRICES = ('promo_price', 'compare_price_1', 'compare_price_2')
+_OPTIONAL_PRICES = ('promo_price', 'compare_price_1', 'compare_price_2', 'purchase_price')
 
 
 @bp.route("/api/admin/products", methods=["POST"])
