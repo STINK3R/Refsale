@@ -24,6 +24,7 @@ const OrdersPage = lazy(() => import('./components/sections/OrdersPage'));
 const LeaderCabinet = lazy(() => import('./components/sections/LeaderCabinet'));
 const SupplierCabinet = lazy(() => import('./components/sections/SupplierCabinet'));
 const FavoritesPage = lazy(() => import('./components/sections/FavoritesPage'));
+const BonusesPage = lazy(() => import('./components/sections/BonusesPage'));
 const NotFound = lazy(() => import('./components/sections/NotFound'));
 const LegalPage = lazy(() => import('./components/sections/LegalPage'));
 const ConsentGate = lazy(() => import('./components/profile/ConsentGate'));
@@ -185,6 +186,7 @@ function App() {
         <Route path="/cabinet" element={<Suspense fallback={<PageFallback />}><LeaderCabinet /></Suspense>} />
         <Route path="/supplier" element={<Suspense fallback={<PageFallback />}><SupplierCabinet /></Suspense>} />
         <Route path="/favorites" element={<Suspense fallback={<PageFallback />}><FavoritesPage /></Suspense>} />
+        <Route path="/bonuses" element={<Suspense fallback={<PageFallback />}><BonusesPage /></Suspense>} />
         <Route path="/privacy" element={<Suspense fallback={<PageFallback />}><LegalPage /></Suspense>} />
         <Route path="/consent" element={<Suspense fallback={<PageFallback />}><LegalPage /></Suspense>} />
         <Route path="/terms" element={<Suspense fallback={<PageFallback />}><LegalPage /></Suspense>} />

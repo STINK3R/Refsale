@@ -333,6 +333,7 @@ export default function Header() {
                     <MenuItem key="catalog" onClick={openCatalog} badge={catalogNew}>Каталог</MenuItem>,
                     <MenuItem key="orders" to="/orders" badge={orderUnread}>Сообщения и заказы</MenuItem>,
                     <MenuItem key="fav" to="/favorites">Избранное{favCount > 0 && <sup className="ml-1.5 text-[13px] text-primary">{favCount}</sup>}</MenuItem>,
+                    user && coopOpen && <MenuItem key="bonuses" to="/bonuses">Бонусы</MenuItem>,
                     voteOpen && <MenuItem key="vote" to="/vote">Голосование за товары</MenuItem>,
                     <MenuItem key="forum" to="/forums" badge={forumNew}>Форум</MenuItem>,
                     <MenuItem key="reviews" onClick={() => goToSection('#reviews')} badge={reviewsNew}>Отзывы</MenuItem>,
