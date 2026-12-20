@@ -1,10 +1,22 @@
-"""Web push subscriptions and the buyer's notification settings."""
+"""Web push subscriptions and the buyer's notification settings.
+
+Also POST /api/internal/notify: pushes handed over by the cooperative (its
+dice game: a prize won, a prize deadline close, "your match is ready"). The
+cooperative signs the batch with REFSALE_LINK_SECRET, the same value in both
+sites' .env: HMAC-SHA256 of "refsale-link:<ts>.<body>", ±120 s. The edge nginx
+does not route /api/internal/ from outside.
+"""
+import hashlib
+import hmac
+import json
+import os
+import time
 
 from flask import Blueprint, request, jsonify
 
 from ..auth import require_auth
 from ..db import get_db
-from ..notify import vapid_public_key, notify_user
+from ..notify import vapid_public_key, notify_user, push_many
 
 bp = Blueprint('push', __name__)
 
@@ -74,8 +86,62 @@ def notify_settings():
             d = request.json or {}
             if "email" in d:
                 cur.execute("UPDATE coop_users SET notify_email = %s WHERE id = %s", (bool(d["email"]), uid))
-        cur.execute("SELECT COALESCE(notify_email, TRUE) AS email FROM coop_users WHERE id = %s", (uid,))
+            if "game" in d:
+                cur.execute("UPDATE coop_users SET notify_game = %s WHERE id = %s", (bool(d["game"]), uid))
+        cur.execute("SELECT COALESCE(notify_email, TRUE) AS email, COALESCE(notify_game, TRUE) AS game FROM coop_users WHERE id = %s", (uid,))
         row = cur.fetchone() or {}
         cur.execute("SELECT COUNT(*) AS n FROM ref_push_subscriptions WHERE user_id = %s", (uid,))
         devices = (cur.fetchone() or {}).get("n", 0)
-    return jsonify({"email": bool(row.get("email", True)), "push_devices": devices})
+    return jsonify({"email": bool(row.get("email", True)), "game": bool(row.get("game", True)), "push_devices": devices})
+
+
+def _signed_by_coop(body: bytes) -> bool:
+    secret = (os.environ.get("REFSALE_LINK_SECRET") or "").strip()
+    ts = request.headers.get("X-Link-Timestamp", "")
+    sig = (request.headers.get("X-Link-Signature") or "").lower()
+    if len(secret) < 32 or not ts.isdigit() or abs(time.time() - int(ts)) > 120:
+        return False
+    expected = hmac.new(secret.encode(), f"refsale-link:{ts}.".encode() + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, sig)
+
+
+@bp.route("/api/internal/notify", methods=["POST"])
+def internal_notify():
+    body = request.get_data(cache=False) or b""
+    if len(body) > 512 * 1024 or not _signed_by_coop(body):
+        return jsonify({"error": "Доступ запрещён"}), 403
+    try:
+        raw = json.loads(body.decode("utf-8")).get("messages") or []
+    except (ValueError, AttributeError):
+        return jsonify({"error": "Неверный запрос"}), 400
+    items = []
+    for m in raw[:200]:
+        if not isinstance(m, dict):
+            continue
+        try:
+            user_id = int(m.get("user_id") or 0)
+            ttl = max(60, min(86400, int(m.get("ttl") or 3600)))
+        except (TypeError, ValueError):
+            continue
+        title = str(m.get("title") or "").strip()[:120]
+        url = str(m.get("url") or "/").strip()[:255]
+        if user_id <= 0 or not title:
+            continue
+        # A tapped notification opens a page of our own site only
+        if not url.startswith("/") or url.startswith("//") or "\\" in url:
+            url = "/"
+        items.append({"user_id": user_id, "title": title, "body": str(m.get("body") or "")[:240],
+                      "url": url, "key": str(m.get("key") or "game")[:160], "ttl": ttl})
+    if not items:
+        return jsonify({"ok": True, "sent": 0})
+    with get_db() as cur:
+        # Only live accounts that did not switch game notifications off
+        cur.execute(
+            """SELECT id FROM coop_users WHERE id = ANY(%s) AND COALESCE(notify_game, TRUE)
+               AND NOT COALESCE(is_blocked, FALSE) AND deleted_at IS NULL""",
+            (list({i["user_id"] for i in items}),),
+        )
+        allowed = {r["id"] for r in cur.fetchall()}
+    items = [i for i in items if i["user_id"] in allowed]
+    push_many(items)
+    return jsonify({"ok": True, "sent": len(items)})

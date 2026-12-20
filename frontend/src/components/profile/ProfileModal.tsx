@@ -17,6 +17,7 @@ export default function ProfileModal() {
   const [email, setEmail] = useState('');
   const [telegram, setTelegram] = useState('');
   const [password, setPassword] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -26,16 +27,21 @@ export default function ProfileModal() {
     setEmail(user.email || '');
     setTelegram(user.telegram_username || '');
     setPassword('');
+    setCurrentPassword('');
   }, [profileModalOpen, user]);
 
   if (!user) return null;
+  // Email and password are how the account is recovered: the server asks for the current password to change them
+  const needsCurrent = !!password || email.trim().toLowerCase() !== (user.email || '').trim().toLowerCase();
 
   const save = async () => {
     if (!name.trim()) { show('Укажите имя', 'error'); return; }
     if (password && password.length < 6) { show('Пароль — минимум 6 символов', 'error'); return; }
+    if (needsCurrent && !currentPassword) { show('Введите текущий пароль', 'error'); return; }
     setSaving(true);
-    const updates: { full_name: string; phone: string; email: string; telegram_username: string; password?: string } = { full_name: name.trim(), phone: phone.trim(), email: email.trim(), telegram_username: telegram.trim().replace(/^@/, '') };
+    const updates: { full_name: string; phone: string; email: string; telegram_username: string; password?: string; current_password?: string } = { full_name: name.trim(), phone: phone.trim(), email: email.trim(), telegram_username: telegram.trim().replace(/^@/, '') };
     if (password) updates.password = password;
+    if (needsCurrent) updates.current_password = currentPassword;
     const res = await updateUser(user.id, updates);
     setSaving(false);
     if (!res.user) { show(res.error || 'Не удалось сохранить', 'error'); return; }
@@ -72,6 +78,9 @@ export default function ProfileModal() {
         </div>
         <Labeled label="Email"><input value={email} onChange={(e) => setEmail(e.target.value)} type="email" className="field" /></Labeled>
         <Labeled label="Новый пароль (оставьте пустым, чтобы не менять)"><input value={password} onChange={(e) => setPassword(e.target.value)} type="password" autoComplete="new-password" className="field" /></Labeled>
+        {needsCurrent && (
+          <Labeled label="Текущий пароль — для смены email или пароля"><input value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} type="password" autoComplete="current-password" className="field" /></Labeled>
+        )}
       </div>
       <button onClick={save} disabled={saving} className="btn-primary w-full h-12 text-[15px] mt-6">
         {saving ? <Loader2 size={18} className="animate-spin" /> : 'Сохранить'}

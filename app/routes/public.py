@@ -4,6 +4,7 @@ Covers: /api/login, /api/user, /api/forgot-password, /api/reset-password,
         /api/upload, /api/reviews, /api/settings, /api/subcategories, /api/forums
 """
 
+import re
 import json
 import secrets
 
@@ -153,10 +154,41 @@ def api_update_user(user_id):
         if k in d:
             v = (d[k] or "").strip()
             if k == "password":
-                if v and len(v) >= 6:
+                if v and len(v) < 6:
+                    return jsonify({"error": "Пароль — минимум 6 символов"}), 400
+                if v:
+                    if len(v) > 200:
+                        return jsonify({"error": "Слишком длинный пароль"}), 400
                     updates["password"] = hash_password(v)
+            elif k == "email":
+                updates[k] = v[:255].lower()
             else:
-                updates[k] = v
+                updates[k] = v[:500]  # React escapes on output; escaping here would compound on every save
+    if not updates:
+        return jsonify({"error": "Нечего обновлять"}), 400
+    try:
+        with get_db() as cur:
+            cur.execute("SELECT email, password FROM coop_users WHERE id = %s LIMIT 1", (user_id,))
+            current = cur.fetchone() or {}
+    except Exception:
+        return jsonify({"error": "Ошибка обновления"}), 500
+    if "email" in updates and updates["email"] == (current.get("email") or "").strip().lower():
+        updates.pop("email")  # unchanged
+    # Email and password are how the account is recovered: changing them needs
+    # the current password, so a stolen session can't turn into a stolen account.
+    if ("password" in updates or "email" in updates) and current.get("password"):
+        if not verify_password((d.get("current_password") or "").strip(), current["password"]):
+            return jsonify({"error": "Введите текущий пароль, чтобы сменить email или пароль", "need_current_password": True}), 403
+    if "email" in updates:
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", updates["email"]):
+            return jsonify({"error": "Проверьте email"}), 400
+        try:
+            with get_db() as cur:
+                cur.execute("SELECT 1 FROM coop_users WHERE LOWER(email) = %s AND id <> %s LIMIT 1", (updates["email"], user_id))
+                if cur.fetchone():
+                    return jsonify({"error": "Этот email уже занят"}), 409
+        except Exception:
+            return jsonify({"error": "Ошибка обновления"}), 500
     if not updates:
         return jsonify({"error": "Нечего обновлять"}), 400
     password_changed = "password" in updates
@@ -208,6 +240,19 @@ def api_forgot_password():
             )
             user = cur.fetchone()
             if not user:
+                return generic_ok
+            # One letter per account every 2 minutes, at most 5 an hour: the
+            # form can't be used to flood somebody's inbox (per-IP limits
+            # don't stop that). The answer stays the same either way.
+            cur.execute(
+                """SELECT COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '2 minutes') AS recent,
+                          COUNT(*) AS hour
+                   FROM coop_password_reset_tokens
+                   WHERE user_id = %s AND created_at > NOW() - INTERVAL '1 hour'""",
+                (user['id'],)
+            )
+            sent = cur.fetchone() or {}
+            if (sent.get("recent") or 0) > 0 or (sent.get("hour") or 0) >= 5:
                 return generic_ok
             token = secrets.token_urlsafe(48)
             cur.execute(

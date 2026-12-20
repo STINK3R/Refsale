@@ -319,6 +319,8 @@ _COLUMNS = [
     ("coop_users", "leader_can_write", "BOOLEAN DEFAULT FALSE"),
     # Emails about replies in chats; push is per device (ref_push_subscriptions)
     ("coop_users", "notify_email", "BOOLEAN DEFAULT TRUE"),
+    # Pushes from the cooperative's dice game: prizes, deadlines, "your match is ready"
+    ("coop_users", "notify_game", "BOOLEAN DEFAULT TRUE"),
     # Orders
     ("coop_orders", "promo_code", "VARCHAR(50) DEFAULT NULL"),
     ("coop_orders", "discount_amount", "NUMERIC(12,2) DEFAULT 0"),

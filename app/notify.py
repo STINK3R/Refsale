@@ -70,7 +70,7 @@ def _contact_email() -> str:
     return f"mailto:{addr or 'admin@refsale.ru'}"
 
 
-def _push(cur, user_id: int, payload: dict):
+def _push(cur, user_id: int, payload: dict, ttl: int = 24 * 3600):
     try:
         from pywebpush import webpush, WebPushException
         from py_vapid import Vapid01
@@ -91,7 +91,7 @@ def _push(cur, user_id: int, payload: dict):
                 data=data,
                 vapid_private_key=vapid,
                 vapid_claims={"sub": _contact_email()},
-                ttl=24 * 3600,
+                ttl=ttl,
                 timeout=10,
             )
         except WebPushException as e:
@@ -138,6 +138,24 @@ def notify_user(user_id, *, key: str, title: str, body: str, url: str,
                     _email(cur, int(user_id), key, email_subject or title, email_heading or title, body, url)
         except Exception as e:
             print(f"[notify] {key} for user {user_id}: {e}")
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def push_many(items: list[dict]):
+    """Push a batch (user_id, title, body, url, key, ttl) in the background:
+    one thread for the batch, not one per message."""
+    if not items:
+        return
+
+    def run():
+        for it in items:
+            try:
+                with get_db() as cur:
+                    _push(cur, int(it["user_id"]), {"title": it["title"], "body": it["body"][:180], "url": it["url"], "tag": it["key"]},
+                          ttl=int(it.get("ttl") or 3600))
+            except Exception as e:
+                print(f"[notify] {it.get('key')} for user {it.get('user_id')}: {e}")
 
     threading.Thread(target=run, daemon=True).start()
 

@@ -460,6 +460,8 @@ def api_delete_admin(aid):
     try:
         with get_db() as cur:
             cur.execute("DELETE FROM coop_admins WHERE id = %s", (aid,))
+        from ..auth import _admin_cache
+        _admin_cache.pop(aid, None)  # this worker ends their sessions at once
         return jsonify({"ok": True})
     except Exception as e:
         print(f"[app/routes/admin.py] {request.method} {request.path}: {e}")

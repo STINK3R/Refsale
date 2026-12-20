@@ -48,6 +48,9 @@ services:
       # API with a signing key that is public in this repo.
       # Generate one with:  openssl rand -hex 32
       SERVER_SECRET: '${SERVER_SECRET:?set SERVER_SECRET in .env, see .env.example}'
+      # Same value in the cooperative's .env: the dice game's push notifications
+      # come in through /api/internal/notify signed with it
+      REFSALE_LINK_SECRET: '${REFSALE_LINK_SECRET:-}'
       WEBSITE_URL: ${WEBSITE_URL:-http://localhost}
       SITE_DOMAIN: ${SITE_DOMAIN:-http://localhost}
       CORS_ORIGINS: ${CORS_ORIGINS:-https://refsale.ru,https://www.refsale.ru}

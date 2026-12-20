@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { BellRing, Download, Mail, Megaphone, Share, Smartphone } from 'lucide-react';
+import { BellRing, Dices, Download, Mail, Megaphone, Share, Smartphone } from 'lucide-react';
 import { fetchConsent, setMarketingConsent } from '../../api/client';
-import { useNotificationStore } from '../../store';
+import { useAppStore, useNotificationStore } from '../../store';
 import { iosNeedsInstall, usePwaStore } from '../../store/pwa';
 
 /** Notifications and the app, in the profile: push on this device, email, install. */
@@ -10,10 +10,12 @@ export default function NotifySettings() {
   const show = useNotificationStore((s) => s.show);
   const [email, setEmail] = useState<boolean | null>(null);
   const [marketing, setMarketing] = useState<boolean | null>(null);
+  const [game, setGame] = useState<boolean | null>(null);
+  const coopOpen = useAppStore((s) => s.settings.kokonkoop_enabled === 'true');
 
   useEffect(() => {
     void refresh();
-    fetch('/api/notify/settings').then((r) => r.json()).then((d) => setEmail(!!d.email)).catch(() => setEmail(null));
+    fetch('/api/notify/settings').then((r) => r.json()).then((d) => { setEmail(!!d.email); setGame(d.game !== false); }).catch(() => { setEmail(null); setGame(null); });
     fetchConsent().then((c) => setMarketing(c ? c.marketing : null));
   }, [refresh]);
 
@@ -23,6 +25,14 @@ export default function NotifySettings() {
     const r = await fetch('/api/notify/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: next }) }).catch(() => null);
     if (!r?.ok) { setEmail(!next); show('Не удалось сохранить', 'error'); return; }
     show(next ? 'Письма об ответах включены' : 'Письма об ответах выключены');
+  };
+
+  const toggleGame = async () => {
+    const next = !game;
+    setGame(next);
+    const r = await fetch('/api/notify/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ game: next }) }).catch(() => null);
+    if (!r?.ok) { setGame(!next); show('Не удалось сохранить', 'error'); return; }
+    show(next ? 'Уведомления из игры включены' : 'Уведомления из игры выключены');
   };
 
   const toggleMarketing = async () => {
@@ -54,6 +64,12 @@ export default function NotifySettings() {
           <Switch on={push === 'on'} disabled={busy} onClick={togglePush} label="Push-уведомления" />
         )}
       </Row>
+
+      {coopOpen && (
+        <Row icon={<Dices size={17} />} title="Призы и турниры игры" hint={push === 'on' ? 'Выигранный приз, срок, до которого его забрать, и «ваш матч готов»' : 'Придут, когда включены push-уведомления'}>
+          {game !== null && <Switch on={game} onClick={toggleGame} label="Призы и турниры игры" />}
+        </Row>
+      )}
 
       <Row icon={<Mail size={17} />} title="Письма об ответах" hint="Не чаще раза в 10 минут на один чат">
         {email !== null && <Switch on={email} onClick={toggleEmail} label="Письма об ответах" />}

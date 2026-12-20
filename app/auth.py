@@ -23,6 +23,9 @@ from .config import SECRET_KEY
 
 ADMIN_TOKEN_TTL = 3600  # 1 hour
 ADMIN_TOKEN_REFRESH = 1800  # refresh after 30 min
+# A refreshed token used to live forever while the tab stayed open. The sign-in
+# time now travels with every refresh, and a session ends a day after it.
+ADMIN_SESSION_MAX = 24 * 3600
 USER_TOKEN_TTL = 30 * 24 * 3600  # 30 days
 
 
@@ -42,7 +45,13 @@ def _decode(token_str: str) -> dict | None:
         payload_str, sig = decoded.rsplit("|", 1)
         if not hmac.compare_digest(sig, _sign(payload_str)):
             return None
-        return json.loads(payload_str)
+        payload = json.loads(payload_str)
+        # RefSale never puts an issuer in its tokens; the cooperative always
+        # does. If both sites were set up with the same SERVER_SECRET, this is
+        # what stops a cooperative token (admin included) from working here.
+        if not isinstance(payload, dict) or "iss" in payload:
+            return None
+        return payload
     except Exception:
         return None
 
@@ -58,12 +67,35 @@ def _bearer_token(fallback_header: str) -> str:
 # ADMIN TOKENS
 # ══════════════════════════════════════════════════
 def _create_admin_token(admin_info: dict) -> str:
+    now = int(time.time())
     return _encode({
         "typ": "admin",
         "id": admin_info.get("id", 0),
         "u": admin_info.get("username", "admin"),
-        "ts": int(time.time()),
+        "ts": now,
+        "auth": int(admin_info.get("auth") or now),  # when the admin signed in
     })
+
+
+# Deleting an admin ends their sessions within this many seconds (per worker).
+_admin_cache: dict[int, tuple[bool, float]] = {}
+ADMIN_CACHE_TTL = 60
+
+
+def _admin_exists(admin_id: int) -> bool:
+    now = time.time()
+    hit = _admin_cache.get(admin_id)
+    if hit and now - hit[1] < ADMIN_CACHE_TTL:
+        return hit[0]
+    try:
+        from .db import get_db
+        with get_db() as cur:
+            cur.execute("SELECT 1 FROM coop_admins WHERE id = %s LIMIT 1", (admin_id,))
+            exists = cur.fetchone() is not None
+    except Exception:
+        return hit[0] if hit else True  # DB hiccup: don't log every admin out
+    _admin_cache[admin_id] = (exists, now)
+    return exists
 
 
 def _verify_admin_token() -> bool:
@@ -73,7 +105,16 @@ def _verify_admin_token() -> bool:
     payload = _decode(token_str)
     if not payload or payload.get("typ") != "admin":
         return False
-    if time.time() - payload.get("ts", 0) > ADMIN_TOKEN_TTL:
+    now = time.time()
+    if now - payload.get("ts", 0) > ADMIN_TOKEN_TTL:
+        return False
+    if now - payload.get("auth", payload.get("ts", 0)) > ADMIN_SESSION_MAX:
+        return False
+    try:
+        admin_id = int(payload.get("id") or 0)
+    except (TypeError, ValueError):
+        return False
+    if admin_id > 0 and not _admin_exists(admin_id):
         return False
     g.admin_payload = payload
     return True
