@@ -198,6 +198,7 @@ export default function Header() {
                 <NavItem onClick={openCatalog} badge={catalogNew}>Каталог</NavItem>
                 <NavItem to="/forums" badge={forumNew}>Форум</NavItem>
                 <NavItem onClick={() => goToSection('#reviews')} badge={reviewsNew}>Отзывы</NavItem>
+                {gameOpen && <NavItem onClick={() => window.location.assign('/poker/')}>Покер</NavItem>}
                 <NavItem onClick={goToAbout}>О нас</NavItem>
               </nav>
             </div>
