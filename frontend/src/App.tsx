@@ -122,21 +122,21 @@ function App() {
   useEffect(() => { scrollPageToTop(); }, [pathname]);
   useGlidingLinks(!isAdminPath);
 
-  // The cooperative (refsale.ru/kokonkoop) signs in with the RefSale account:
-  // it sends here /?auth=login&next=/kokonkoop/…, and back once signed in
+  // The cooperative (/kokonkoop) and the game (/poker) sign in with the RefSale
+  // account: they send here /?auth=login&next=/poker/…, and back once signed in
   const [authParams, setAuthParams] = useSearchParams();
   useEffect(() => {
     const tab = authParams.get('auth');
     if (tab !== 'login' && tab !== 'register') return;
     const raw = authParams.get('next') || '/';
-    const next = /^\/kokonkoop(\/|$)/.test(raw) ? raw : '/';
+    const next = /^\/(kokonkoop|poker)(\/|$)/.test(raw) ? raw : '/';
     authParams.delete('auth');
     authParams.delete('next');
     setAuthParams(authParams, { replace: true });
     const go = () => window.location.assign(next);
     const ask = () => {
       runAfterAuth(go);
-      useAuthStore.getState().openAuth(tab, 'Войдите аккаунтом RefSale — и откроется кооператив. Аккаунт один на оба сайта.');
+      useAuthStore.getState().openAuth(tab, next.startsWith('/poker') ? 'Войдите или создайте аккаунт RefSale — и сразу откроется игра.' : 'Войдите аккаунтом RefSale — и откроется кооператив. Аккаунт один на оба сайта.');
     };
     // The cooperative sends here when it does not take this browser's sign-in.
     // A saved account is checked first: one whose token has run out would
@@ -160,6 +160,14 @@ function App() {
   const supportOpen = useSupportStore((s) => s.isOpen);
   const [supportOpened, setSupportOpened] = useState(false);
   if (supportOpen && !supportOpened) setSupportOpened(true);
+  // «Написать в чат RefSale» in the game lands on /?ask=<topic>: a new question
+  useEffect(() => {
+    const topic = params.get('ask');
+    if (topic === null) return;
+    openSupport({ startInNew: true, prefillSubject: topic.trim().slice(0, 120) });
+    params.delete('ask');
+    setParams(params, { replace: true });
+  }, [params, setParams, openSupport]);
   useEffect(() => {
     const tid = Number(params.get('support'));
     if (!tid || !userId) return;

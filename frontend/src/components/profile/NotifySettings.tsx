@@ -11,7 +11,7 @@ export default function NotifySettings() {
   const [email, setEmail] = useState<boolean | null>(null);
   const [marketing, setMarketing] = useState<boolean | null>(null);
   const [game, setGame] = useState<boolean | null>(null);
-  const coopOpen = useAppStore((s) => s.settings.kokonkoop_enabled === 'true');
+  const gameOpen = useAppStore((s) => s.settings.poker_enabled === 'true');
 
   useEffect(() => {
     void refresh();
@@ -65,7 +65,7 @@ export default function NotifySettings() {
         )}
       </Row>
 
-      {coopOpen && (
+      {gameOpen && (
         <Row icon={<Dices size={17} />} title="Призы и турниры игры" hint={push === 'on' ? 'Выигранный приз, срок, до которого его забрать, и «ваш матч готов»' : 'Придут, когда включены push-уведомления'}>
           {game !== null && <Switch on={game} onClick={toggleGame} label="Призы и турниры игры" />}
         </Row>

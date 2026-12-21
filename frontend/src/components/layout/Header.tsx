@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef, createContext, useContext } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, m } from 'framer-motion';
-import { X, ShoppingBag, User, Package, Heart, Newspaper, Vote, Users } from 'lucide-react';
+import { X, ShoppingBag, User, Package, Heart, Newspaper, Vote, Users, Dices } from 'lucide-react';
 import { useAppStore, useAuthStore, useCartStore, useFavoritesStore, useNotificationStore, usePromoStore } from '../../store';
 import { useNewsStore } from '../../store/news';
 import { useSupportStore } from '../../store/support';
@@ -49,6 +49,7 @@ export default function Header() {
   const favCount = useFavoritesStore((s) => s.ids.length);
   const { categories, activeCategoryId, loading: catalogLoading, settings } = useAppStore();
   const coopOpen = settings.kokonkoop_enabled === 'true';
+  const gameOpen = settings.poker_enabled === 'true';
   const voteOpen = settings.vote_enabled !== 'false';
   const [menuOpen, setMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -282,7 +283,7 @@ export default function Header() {
                   </a>
                 );
               })}
-              {(voteOpen || coopOpen) && <span aria-hidden="true" className="shrink-0 w-px my-1.5 bg-ink/15" />}
+              {(voteOpen || gameOpen || coopOpen) && <span aria-hidden="true" className="shrink-0 w-px my-1.5 bg-ink/15" />}
               {voteOpen && (
                 <Link
                   to="/vote"
@@ -291,6 +292,12 @@ export default function Header() {
                 >
                   <Vote size={14} strokeWidth={2.4} />Голосование
                 </Link>
+              )}
+              {gameOpen && (
+                // The game is an app of its own: a full page load
+                <a href="/poker/" data-own-nav className="shrink-0 h-9 pl-3 pr-4 inline-flex items-center gap-1.5 rounded-ctl-sm border-2 border-[#9ED6B0] bg-[#E9F8EE] text-[12.5px] font-bold text-[#13723A] whitespace-nowrap hover:border-[#13723A]">
+                  <Dices size={14} strokeWidth={2.4} />Покер
+                </a>
               )}
               {coopOpen && (
                 // The cooperative is a site of its own: a full page load
@@ -333,7 +340,8 @@ export default function Header() {
                     <MenuItem key="catalog" onClick={openCatalog} badge={catalogNew}>Каталог</MenuItem>,
                     <MenuItem key="orders" to="/orders" badge={orderUnread}>Сообщения и заказы</MenuItem>,
                     <MenuItem key="fav" to="/favorites">Избранное{favCount > 0 && <sup className="ml-1.5 text-[13px] text-primary">{favCount}</sup>}</MenuItem>,
-                    user && coopOpen && <MenuItem key="bonuses" to="/bonuses">Бонусы</MenuItem>,
+                    gameOpen && <MenuItem key="poker" href="/poker/">Покер на костях</MenuItem>,
+                    user && gameOpen && <MenuItem key="bonuses" to="/bonuses">Бонусы</MenuItem>,
                     voteOpen && <MenuItem key="vote" to="/vote">Голосование за товары</MenuItem>,
                     <MenuItem key="forum" to="/forums" badge={forumNew}>Форум</MenuItem>,
                     <MenuItem key="reviews" onClick={() => goToSection('#reviews')} badge={reviewsNew}>Отзывы</MenuItem>,

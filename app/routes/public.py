@@ -478,7 +478,7 @@ _PUBLIC_SETTING = re.compile(
     r"contact_(label|phone|email|tg|wa|max)_[12]"
     r"|legal_(name|inn|ogrn|address|email|phone|hosting)"
     r"|about_(buyer|leader|supplier)_(title|text|short)"
-    r"|faq_json|ref_promos_enabled|kokonkoop_enabled"
+    r"|faq_json|ref_promos_enabled|kokonkoop_enabled|poker_enabled"
 )
 
 
@@ -493,6 +493,9 @@ def api_settings():
             cur.execute("SELECT key, value FROM coop_settings")
             rows = cur.fetchall()
         settings = {r["key"]: r["value"] for r in (rows or []) if is_public_setting(r["key"])}
+        # Until it has a value of its own, the game follows the cooperative (kokonkoop.poker_enabled)
+        if not (settings.get("poker_enabled") or "").strip():
+            settings["poker_enabled"] = settings.get("kokonkoop_enabled") or "false"
         return jsonify(settings)
     except Exception as e:
         print(f"⚠️ Settings fetch error: {e}")

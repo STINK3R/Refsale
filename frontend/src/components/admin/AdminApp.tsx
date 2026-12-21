@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowLeft, ArrowUpRight, Box, ChevronRight, ClipboardList, Headset, LayoutGrid, LoaderCircle, LogOut, MessageCircle, Newspaper, Package, Shield, Store, UsersRound, Vote } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Box, ChevronRight, ClipboardList, Dices, Headset, LayoutGrid, LoaderCircle, LogOut, MessageCircle, Newspaper, Package, Shield, Store, UsersRound, Vote } from 'lucide-react';
 import { adminLogin, adminRequest, adminSession, clearAdminSession } from '../../api/adminClient';
 import AdminStore from './AdminStore';
 import AdminCatalog from './AdminCatalog';
@@ -26,6 +26,7 @@ export default function AdminApp() {
   const [notice, setNotice] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [badges, setBadges] = useState({ orders: 0, suppliers: 0, support: 0 });
   const [coopEnabled, setCoopEnabled] = useState(false);
+  const [gameEnabled, setGameEnabled] = useState(false);
   const [coopBusy, setCoopBusy] = useState(false);
   // The register of admin actions is the owner's: the master «admin» login
   const [isOwner, setIsOwner] = useState(false);
@@ -75,6 +76,7 @@ export default function AdminApp() {
       try {
         const settings = await adminRequest<Record<string, string>>('/api/settings');
         setCoopEnabled(settings.kokonkoop_enabled === 'true');
+        setGameEnabled(settings.poker_enabled === 'true');
       } catch { /* the chooser remains usable if public settings are offline */ }
       await refreshBadges();
     };
@@ -104,12 +106,15 @@ export default function AdminApp() {
   };
 
   const logout = () => { clearAdminSession(); setSession(null); setSection(null); setLogin(''); setPassword(''); };
-  const toggleCoop = async () => {
+  const toggleSection = async (what: 'coop' | 'game') => {
     setCoopBusy(true);
     try {
-      const next = !coopEnabled;
-      await adminRequest('/api/admin/settings', { method: 'PATCH', body: JSON.stringify({ kokonkoop_enabled: String(next) }) });
-      setCoopEnabled(next); notify(next ? 'Кооператив открыт' : 'Кооператив закрыт');
+      const next = what === 'game' ? !gameEnabled : !coopEnabled;
+      // Both values go together: until the game has its own, it follows the cooperative
+      const values = { kokonkoop_enabled: String(what === 'coop' ? next : coopEnabled), poker_enabled: String(what === 'game' ? next : gameEnabled) };
+      await adminRequest('/api/admin/settings', { method: 'PATCH', body: JSON.stringify(values) });
+      if (what === 'game') { setGameEnabled(next); notify(next ? 'Покер открыт' : 'Покер закрыт'); }
+      else { setCoopEnabled(next); notify(next ? 'Кооператив открыт' : 'Кооператив закрыт'); }
     } catch (error) { notify((error as Error).message, 'error'); }
     setCoopBusy(false);
   };
@@ -171,10 +176,17 @@ export default function AdminApp() {
             {isOwner && <SectionCard icon={<ClipboardList />} title="Реестр действий админов" description="Кто что удалил и изменил: отзывы, чаты, товары, входы. Только для владельца" onClick={() => setSection('audit')} />}
           </div>
           <section className={`${plate} mt-7 p-5 sm:p-6 flex items-center gap-4 flex-wrap`}>
+            <div className="w-12 h-12 rounded-[15px] bg-[#DDF5E5] border-2 border-ink grid place-items-center text-[#13723A]"><Dices size={22} /></div>
+            <div className="flex-1 min-w-[220px]"><div className="font-bold">Покер на костях · /poker</div><p className="text-[12px] text-muted mt-1">Игра для всех покупателей с аккаунтом RefSale: карты героев, турниры, призы.</p><a href="/kokonkoop/admin?tab=poker" className="inline-flex items-center gap-1 text-[12px] text-[#1B5BB0] font-bold mt-2">Управлять игрой <ArrowUpRight size={13} /></a></div>
+            <label className="flex items-center gap-3 cursor-pointer rounded-full border-2 border-ink px-4 py-2 bg-surface">
+              <span className="text-[12px] font-bold">Раздел открыт</span><input type="checkbox" checked={gameEnabled} disabled={coopBusy} onChange={() => void toggleSection('game')} className="w-5 h-5 accent-primary" />
+            </label>
+          </section>
+          <section className={`${plate} mt-4 p-5 sm:p-6 flex items-center gap-4 flex-wrap`}>
             <div className="w-12 h-12 rounded-[15px] bg-[#DCEBFF] border-2 border-ink grid place-items-center text-[#1B5BB0]"><UsersRound size={22} /></div>
             <div className="flex-1 min-w-[220px]"><div className="font-bold">Кооператив Кокон · /kokonkoop</div><p className="text-[12px] text-muted mt-1">Отдельная React-админка кооператива. Доступ использует текущую сессию RefSale.</p><a href="/kokonkoop/admin" className="inline-flex items-center gap-1 text-[12px] text-[#1B5BB0] font-bold mt-2">Открыть админку <ArrowUpRight size={13} /></a></div>
             <label className="flex items-center gap-3 cursor-pointer rounded-full border-2 border-ink px-4 py-2 bg-surface">
-              <span className="text-[12px] font-bold">Раздел открыт</span><input type="checkbox" checked={coopEnabled} disabled={coopBusy} onChange={() => void toggleCoop()} className="w-5 h-5 accent-primary" />
+              <span className="text-[12px] font-bold">Раздел открыт</span><input type="checkbox" checked={coopEnabled} disabled={coopBusy} onChange={() => void toggleSection('coop')} className="w-5 h-5 accent-primary" />
             </label>
           </section>
         </> : section === 'store' ? <AdminStore notify={notify} />

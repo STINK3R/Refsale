@@ -6,14 +6,14 @@ import { useAppStore, useAuthStore } from '../../store';
 import { getToken } from '../../api/authToken';
 
 /**
- * «Бонусы»: призы из турниров игры кооператива «Кокон» и их сроки.
- * Данные отдаёт API кооператива (тот же сайт, /kokonkoop): вещь нужно забрать —
+ * «Бонусы»: призы из турниров «Покера на костях» (/poker) и их сроки.
+ * Данные отдаёт API игры (тот же сайт, /kokonkoop/api): вещь нужно забрать —
  * указать адрес — до срока, призовые паки карт — открыть до срока, иначе сгорят.
  * Указать адрес и открыть паки можно только в игре: здесь — список и сроки.
  */
 
 const COOP_API = '/kokonkoop/api';
-const COOP_GAME = '/kokonkoop/poker/tournaments.php';
+const GAME = '/poker/tournaments.php';
 
 type BonusItem = {
   id: number; title: string; image: string | null; place: string; tournament: string; region_label: string;
@@ -95,7 +95,7 @@ function Card({ accent, children }: { accent: string; children: React.ReactNode 
 export default function BonusesPage() {
   const { user, openAuth } = useAuthStore();
   const settings = useAppStore((s) => s.settings);
-  const coopOpen = settings.kokonkoop_enabled === 'true';
+  const gameOpen = settings.poker_enabled === 'true';
   const [data, setData] = useState<Bonuses | null>(null);
   const [error, setError] = useState('');
   const [offset, setOffset] = useState(0);
@@ -108,7 +108,7 @@ export default function BonusesPage() {
     const token = getToken();
     fetch(`${COOP_API}/poker/bonuses`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: 'no-store' })
       .then(async (res) => {
-        // Не участник кооператива (или заявка ещё не одобрена): бонусов нет
+        // Вход не принят или аккаунт заблокирован: бонусов нет
         if (res.status === 401 || res.status === 403) return { items: [], packs: [], player: false } as Bonuses;
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(body.error || 'Не удалось загрузить бонусы');
@@ -157,7 +157,7 @@ export default function BonusesPage() {
       <div className="max-w-[980px] mx-auto px-8 max-sm:px-4">
         <SectionHead label="Бонусы" title="Призы и сроки" level={1} className="!mb-3" />
         <p className="max-w-[640px] text-[15px] max-sm:text-[14px] text-muted">
-          Призы из турниров игры кооператива «Кокон». У каждого есть срок: вещь нужно забрать — указать адрес, паки карт — открыть. Не успели — приз сгорает.
+          Призы из турниров «Покера на костях». У каждого есть срок: вещь нужно забрать — указать адрес, паки карт — открыть. Не успели — приз сгорает.
         </p>
 
         {error && (
@@ -174,7 +174,7 @@ export default function BonusesPage() {
             <Meerkat pose="thinking" width={150} decorative className="mx-auto" />
             <div className="font-display text-[28px] text-text mt-6">Бонусов пока нет</div>
             <p className="text-[14px] text-muted mt-3 mb-8 max-w-[420px] mx-auto">Они появятся, когда вы займёте призовое место в турнире: вещь, паки карт героев.</p>
-            {coopOpen && data?.player && <a href={COOP_GAME} data-own-nav className="btn-outline">Турниры игры</a>}
+            {gameOpen && data?.player && <a href={GAME} data-own-nav className="btn-outline">Турниры игры</a>}
           </div>
         )}
 
@@ -206,7 +206,7 @@ export default function BonusesPage() {
                   </div>
                 </div>
                 {i.status === 'contacts' && i.expires_at && <Deadline verb="Указать адрес" at={i.expires_at} label={i.expires_label} now={now} />}
-                {coopOpen && (
+                {gameOpen && (
                   <div className="mt-4 flex justify-end max-sm:block">
                     <a href={i.url} data-own-nav className={`${i.status === 'contacts' ? 'btn-primary' : 'btn-outline'} h-11 px-6 text-[14px] max-sm:w-full`}>
                       {i.status === 'contacts' ? <><Package size={16} /> Указать адрес</> : 'Подробнее в игре'}
@@ -231,7 +231,7 @@ export default function BonusesPage() {
                   </div>
                 </div>
                 <Deadline verb="Открыть" at={p.expires_at} label={p.expires_label} now={now} />
-                {coopOpen && (
+                {gameOpen && (
                   <div className="mt-4 flex justify-end max-sm:block">
                     <a href={p.url} data-own-nav className="btn-primary h-11 px-6 text-[14px] max-sm:w-full"><Layers size={16} /> Открыть паки</a>
                   </div>
@@ -241,8 +241,8 @@ export default function BonusesPage() {
           </section>
         )}
 
-        {!coopOpen && (active.length > 0 || packs.length > 0) && (
-          <p className="mt-4 text-[13px] text-muted">Раздел кооператива сейчас закрыт — забрать призы можно будет, когда он откроется.</p>
+        {!gameOpen && (active.length > 0 || packs.length > 0) && (
+          <p className="mt-4 text-[13px] text-muted">Игра сейчас закрыта — забрать призы можно будет, когда она откроется.</p>
         )}
 
         {history.length > 0 && (
