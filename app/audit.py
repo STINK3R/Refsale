@@ -92,8 +92,9 @@ _HIDDEN_COLUMNS = {"password", "vapid_private_pem"}
 
 
 def _client_ip() -> str:
-    fwd = request.headers.get("X-Forwarded-For", "")
-    return (fwd.split(",")[0].strip() if fwd else (request.remote_addr or ""))[:64]
+    """The visitor's address: nginx sets X-Real-IP itself, while the leftmost
+    X-Forwarded-For is whatever the visitor chose to send."""
+    return (request.headers.get("X-Real-IP") or request.remote_addr or "")[:64]
 
 
 def _mask(value):

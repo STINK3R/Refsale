@@ -2,7 +2,9 @@
 Shared utilities: rate limiting, password hashing, input sanitizing, safe SQL helpers.
 """
 
+import os
 import time
+import hmac
 import hashlib
 import html as _html
 from collections import defaultdict
@@ -84,6 +86,58 @@ def record_login_success():
     _account_locks.pop(ip, None)
 
 
+# ── Guessing one account's password from many addresses ──
+# The limits above are per address and per worker. These counters live in the
+# database, one row per login: from the 6th miss in a row the next try has to
+# wait (5 s, 10 s, 20 s … up to 5 min). It is a delay, not a lock, and an
+# address this account has signed in from before is not held up, so nobody can
+# shut the real owner out by typing wrong passwords.
+_FREE_FAILS = 5
+_MAX_WAIT = 300
+
+
+def _guard_ip() -> str:
+    from .config import SECRET_KEY
+    return hashlib.sha256(f"{SECRET_KEY}|{_get_client_ip()}".encode()).hexdigest()[:16]
+
+
+def login_wait(cur, login: str) -> int:
+    """Seconds this login has to wait before the next try, 0 = go ahead."""
+    cur.execute(
+        """SELECT fails, known_ips, EXTRACT(EPOCH FROM NOW() - last_fail_at) AS ago
+           FROM ref_login_guard WHERE login = %s AND last_fail_at > NOW() - INTERVAL '1 day'""",
+        (login[:255],),
+    )
+    row = cur.fetchone()
+    if not row or (row["fails"] or 0) < _FREE_FAILS or _guard_ip() in (row["known_ips"] or "").split(","):
+        return 0
+    wait = min(_MAX_WAIT, 5 * 2 ** min(10, row["fails"] - _FREE_FAILS))
+    return max(0, int(wait - float(row["ago"] or 0) + 0.999))
+
+
+def login_result(cur, login: str, ok: bool):
+    """Remember the outcome of a try. Must be committed even when it failed."""
+    login = login[:255]
+    if not ok:
+        cur.execute(
+            """INSERT INTO ref_login_guard (login, fails, last_fail_at) VALUES (%s, 1, NOW())
+               ON CONFLICT (login) DO UPDATE SET last_fail_at = NOW(),
+                 fails = CASE WHEN ref_login_guard.last_fail_at < NOW() - INTERVAL '1 day' THEN 1
+                              ELSE LEAST(ref_login_guard.fails + 1, 1000) END""",
+            (login,),
+        )
+        return
+    ip = _guard_ip()
+    cur.execute("SELECT known_ips FROM ref_login_guard WHERE login = %s", (login,))
+    row = cur.fetchone()
+    known = [ip] + [i for i in ((row or {}).get("known_ips") or "").split(",") if i and i != ip]
+    cur.execute(
+        """INSERT INTO ref_login_guard (login, fails, last_fail_at, known_ips) VALUES (%s, 0, NOW(), %s)
+           ON CONFLICT (login) DO UPDATE SET fails = 0, known_ips = EXCLUDED.known_ips""",
+        (login, ",".join(known[:10])),
+    )
+
+
 # ══════════════════════════════════════════════════
 # PASSWORD HASHING (bcrypt)
 # ══════════════════════════════════════════════════
@@ -100,7 +154,7 @@ def verify_password(pw: str, stored_hash: str) -> bool:
         except Exception:
             return False
     # Legacy SHA-256 fallback
-    return hashlib.sha256(pw.encode()).hexdigest() == stored_hash
+    return hmac.compare_digest(hashlib.sha256(pw.encode()).hexdigest(), stored_hash or "")
 
 
 # ── SQL Injection Prevention ──────────────────
@@ -163,7 +217,9 @@ ALLOWED_IMAGE_EXTENSIONS = {'jpg', 'jpeg', 'png', 'gif', 'webp'}
 ALLOWED_AUDIO_EXTENSIONS = {'mp3', 'wav', 'ogg', 'flac'}
 ALLOWED_VIDEO_EXTENSIONS = {'mp4', 'webm', 'mov'}
 ALLOWED_UPLOAD_EXTENSIONS = ALLOWED_IMAGE_EXTENSIONS | ALLOWED_AUDIO_EXTENSIONS | ALLOWED_VIDEO_EXTENSIONS
-MAX_UPLOAD_SIZE = 50 * 1024 * 1024  # 50 MB
+MAX_UPLOAD_SIZE = 50 * 1024 * 1024  # 50 MB: video and audio
+MAX_IMAGE_SIZE = 15 * 1024 * 1024  # a phone photo is 3-8 MB
+DAILY_UPLOAD_BYTES = 300 * 1024 * 1024  # per member, over 24 hours
 
 # Magic bytes per extension — the header must match the *claimed* type, not just
 # any known type, otherwise a .png carrying a different payload slips through.
@@ -177,6 +233,7 @@ _MAGIC_BY_EXT = {
     'flac': (b'fLaC',),
     'ogg': (b'OggS',),
     'wav': (b'RIFF',),            # RIFF....WAVE
+    'webm': (b'\x1aE\xdf\xa3',),
 }
 
 
@@ -198,8 +255,9 @@ def validate_upload(file, allowed_extensions: set = None) -> tuple[bool, str]:
     file.seek(0, 2)
     size = file.tell()
     file.seek(0)
-    if size > MAX_UPLOAD_SIZE:
-        return False, f"Файл слишком большой ({size // 1024 // 1024} МБ, макс. {MAX_UPLOAD_SIZE // 1024 // 1024} МБ)"
+    limit = MAX_IMAGE_SIZE if ext in ALLOWED_IMAGE_EXTENSIONS else MAX_UPLOAD_SIZE
+    if size > limit:
+        return False, f"Файл слишком большой ({size // 1024 // 1024} МБ, макс. {limit // 1024 // 1024} МБ)"
     if size == 0:
         return False, "Файл пустой"
 
@@ -210,12 +268,32 @@ def validate_upload(file, allowed_extensions: set = None) -> tuple[bool, str]:
     expected = _MAGIC_BY_EXT.get(ext)
     if expected and not any(header.startswith(m) for m in expected):
         return False, "Содержимое файла не соответствует расширению"
+    # Containers without a fixed first byte: the mark sits after the box size
+    if ext in ('mp4', 'mov') and header[4:8] not in (b'ftyp', b'moov', b'mdat', b'wide', b'free', b'skip'):
+        return False, "Содержимое файла не соответствует расширению"
+    if ext == 'webp' and header[8:12] != b'WEBP' or ext == 'wav' and header[8:12] != b'WAVE':
+        return False, "Содержимое файла не соответствует расширению"
 
     # Sanitize filename — remove path separators and special chars
     safe_name = _re_sql.sub(r'[^a-zA-Z0-9._-]', '_', file.filename)
     file.filename = safe_name
 
     return True, ""
+
+
+def upload_quota_left(upload_dir: str, uid: int) -> int:
+    """Bytes this member may still upload today: their files carry a u<id>_ prefix."""
+    since, used, mark = time.time() - 86400, 0, f"u{uid}_"
+    try:
+        with os.scandir(upload_dir) as entries:
+            for e in entries:
+                if e.name.startswith(mark):
+                    st = e.stat()
+                    if st.st_mtime > since:
+                        used += st.st_size
+    except OSError:
+        pass
+    return DAILY_UPLOAD_BYTES - used
 
 
 # ── Attached photos ────────────────────────────

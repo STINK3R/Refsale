@@ -86,6 +86,13 @@ _TABLES = [
         created_at TIMESTAMPTZ DEFAULT NOW()
     )""",
     # When each chat last sent its "you have a reply" email (throttling)
+    # Wrong passwords per login (app/utils.py, login_wait): user:<email>, admin:<login>
+    """CREATE TABLE IF NOT EXISTS ref_login_guard (
+        login VARCHAR(255) PRIMARY KEY,
+        fails INT NOT NULL DEFAULT 0,
+        last_fail_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        known_ips TEXT NOT NULL DEFAULT ''
+    )""",
     """CREATE TABLE IF NOT EXISTS ref_notify_email_log (
         key VARCHAR(100) PRIMARY KEY,
         sent_at TIMESTAMPTZ DEFAULT NOW()

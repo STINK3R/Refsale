@@ -11,8 +11,12 @@ server needs no setup; the public half is what browsers subscribe with.
 """
 
 import base64
+import ipaddress
 import json
+import os
+import socket
 import threading
+from urllib.parse import urlsplit
 
 from .db import get_db
 
@@ -70,21 +74,63 @@ def _contact_email() -> str:
     return f"mailto:{addr or 'admin@refsale.ru'}"
 
 
-def _push(cur, user_id: int, payload: dict, ttl: int = 24 * 3600):
+MAX_DEVICES = 10
+
+
+def push_endpoint_ok(endpoint: str, resolve: bool = False) -> bool:
+    """The address comes from the visitor, and it is this server that posts to
+    it: only https on the usual port, a host name rather than an IP, and, right
+    before sending, one that leads to the public internet and not to a
+    neighbouring container. PUSH_ALLOW_LOCAL=1 is for tests."""
+    if os.environ.get("PUSH_ALLOW_LOCAL") == "1":
+        return endpoint.startswith("https://") or endpoint.startswith("http://localhost")
+    try:
+        u = urlsplit(endpoint)
+        host, port = (u.hostname or "").lower(), u.port
+    except ValueError:
+        return False
+    if u.scheme != "https" or port not in (None, 443) or u.username or "." not in host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        pass
+    if not resolve:
+        return True
+    try:
+        found = {i[4][0] for i in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
+    except OSError:
+        return False
+    return bool(found) and all(ipaddress.ip_address(a).is_global for a in found)
+
+
+def _push(user_id: int, payload: dict, ttl: int = 24 * 3600):
+    """Post to every device of one member. No database connection is held while
+    the push services answer: slow ones must not use up the pool."""
     try:
         from pywebpush import webpush, WebPushException
         from py_vapid import Vapid01
     except ImportError:
         print("[notify] pywebpush is not installed — push skipped")
         return
-    cur.execute("SELECT id, endpoint, p256dh, auth FROM ref_push_subscriptions WHERE user_id = %s", (user_id,))
-    subs = cur.fetchall()
+    with get_db() as cur:
+        cur.execute("SELECT id, endpoint, p256dh, auth FROM ref_push_subscriptions WHERE user_id = %s ORDER BY id DESC LIMIT %s",
+                    (user_id, MAX_DEVICES))
+        subs = [dict(s) for s in cur.fetchall()]
     if not subs:
         return
+    import requests
+    session = requests.Session()
+    session.max_redirects = 0  # a redirect could lead anywhere
+    gone = []
     key, _ = _vapid()
     vapid = Vapid01(private_key=key)
     data = json.dumps(payload, ensure_ascii=False)
     for s in subs:
+        if not push_endpoint_ok(s["endpoint"], resolve=True):
+            print(f"[notify] push address skipped for user {user_id}")
+            continue
         try:
             webpush(
                 subscription_info={"endpoint": s["endpoint"], "keys": {"p256dh": s["p256dh"], "auth": s["auth"]}},
@@ -93,16 +139,22 @@ def _push(cur, user_id: int, payload: dict, ttl: int = 24 * 3600):
                 vapid_claims={"sub": _contact_email()},
                 ttl=ttl,
                 timeout=10,
+                requests_session=session,
             )
         except WebPushException as e:
             code = getattr(getattr(e, "response", None), "status_code", None)
             if code in (404, 410):
                 # The browser dropped this subscription: forget it
-                cur.execute("DELETE FROM ref_push_subscriptions WHERE id = %s", (s["id"],))
+                gone.append(s["id"])
             else:
                 print(f"[notify] push failed for user {user_id}: {e}")
         except Exception as e:
             print(f"[notify] push failed for user {user_id}: {e}")
+
+
+    if gone:
+        with get_db() as cur:
+            cur.execute("DELETE FROM ref_push_subscriptions WHERE id = ANY(%s)", (gone,))
 
 
 def _email(cur, user_id: int, key: str, subject: str, heading: str, snippet: str, url: str):
@@ -132,9 +184,9 @@ def notify_user(user_id, *, key: str, title: str, body: str, url: str,
 
     def run():
         try:
-            with get_db() as cur:
-                _push(cur, int(user_id), {"title": title, "body": body[:180], "url": url, "tag": key})
-                if email:
+            _push(int(user_id), {"title": title, "body": body[:180], "url": url, "tag": key})
+            if email:
+                with get_db() as cur:
                     _email(cur, int(user_id), key, email_subject or title, email_heading or title, body, url)
         except Exception as e:
             print(f"[notify] {key} for user {user_id}: {e}")
@@ -151,9 +203,8 @@ def push_many(items: list[dict]):
     def run():
         for it in items:
             try:
-                with get_db() as cur:
-                    _push(cur, int(it["user_id"]), {"title": it["title"], "body": it["body"][:180], "url": it["url"], "tag": it["key"]},
-                          ttl=int(it.get("ttl") or 3600))
+                _push(int(it["user_id"]), {"title": it["title"], "body": it["body"][:180], "url": it["url"], "tag": it["key"]},
+                      ttl=int(it.get("ttl") or 3600))
             except Exception as e:
                 print(f"[notify] {it.get('key')} for user {it.get('user_id')}: {e}")
 

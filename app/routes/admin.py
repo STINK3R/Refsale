@@ -12,11 +12,13 @@ import secrets
 from flask import Blueprint, request, jsonify, g
 
 from ..db import get_db, _row_to_dict, _rows_to_list
-from ..utils import rate_limited_auth, check_brute_force, record_login_fail, record_login_success, hash_password, verify_password, safe_update, safe_insert, sanitize_string, validate_upload
+from ..utils import login_wait, login_result, rate_limited_auth, check_brute_force, record_login_fail, record_login_success, hash_password, verify_password, safe_update, safe_insert, sanitize_string, validate_upload
 from ..auth import _create_admin_token, invalidate_user_tokens
 from ..email_service import email_user_blocked
 from ..config import UPLOAD_DIR
 from .. import audit
+
+from .public import is_public_setting
 
 bp = Blueprint('admin', __name__)
 
@@ -54,8 +56,12 @@ def api_admin_login():
     password = (d.get("password") or "").strip()
     if not username or not password:
         return jsonify({"error": "Введите логин и пароль"}), 400
+    guard = f"admin:{username.lower()}"
     try:
         with get_db() as cur:
+            wait = login_wait(cur, guard)
+            if wait:
+                return jsonify({"error": f"Слишком много неверных паролей. Попробуйте через {wait} с."}), 429
             cur.execute("SELECT * FROM coop_admins WHERE username = %s LIMIT 1", (username,))
             admin = cur.fetchone()
             if admin:
@@ -67,6 +73,7 @@ def api_admin_login():
                     info.pop("password", None)
                     token = _create_admin_token(info)
                     record_login_success()
+                    login_result(cur, guard, True)
                     audit.record(admin_id=int(info.get("id") or 0), admin_username=username,
                                  admin_name=info.get("display_name") or username,
                                  action="auth.login", label="Вход в админку", entity="auth")
@@ -93,9 +100,11 @@ def api_admin_login():
                     info = {"id": 0, "username": "admin", "display_name": "Администратор", "is_owner": True}
                     token = _create_admin_token(info)
                     record_login_success()
+                    login_result(cur, guard, True)
                     audit.record(admin_id=0, admin_username="admin", admin_name="Владелец",
                                  action="auth.login", label="Вход в админку", entity="auth")
                     return jsonify({"admin": info, "token": token})
+            login_result(cur, guard, False)
         record_login_fail()
         audit.record(admin_id=0, admin_username=username, admin_name=username,
                      action="auth.failed", label="Неудачная попытка входа", entity="auth", status=401)
@@ -136,6 +145,12 @@ def api_admin_data():
 @bp.route("/api/admin/settings", methods=["PATCH"])
 def api_admin_save_settings():
     d = request.json or {}
+    # Only what the settings page edits. coop_settings also keeps the owner's
+    # master password and the push key: writing those from here would let any
+    # administrator make themselves the owner.
+    foreign = [str(k)[:60] for k in d if not is_public_setting(str(k))]
+    if foreign:
+        return jsonify({"error": f"Эту настройку нельзя изменить здесь: {', '.join(foreign[:3])}"}), 400
     results = {}
     try:
         with get_db() as cur:
@@ -148,6 +163,7 @@ def api_admin_save_settings():
                 results[key] = value
     except Exception as e:
         print(f"Settings save error: {e}")
+        return jsonify({"error": "Не удалось сохранить настройки"}), 500
     return jsonify(results)
 
 
@@ -441,10 +457,14 @@ def api_delete_product_image(img_id):
 # ── CRUD: admins ───────────────────────────────
 @bp.route("/api/admin/admins", methods=["POST"])
 def api_add_admin():
+    if not audit.is_owner():
+        return jsonify({"error": "Добавлять администраторов может только владелец"}), 403
     d = request.json or {}
+    pw = str(d.get("password") or "").strip()
+    if not str(d.get("username") or "").strip() or len(pw) < 12:
+        return jsonify({"error": "Укажите логин и пароль не короче 12 символов"}), 400
     try:
-        pw = d.get("password", "")
-        pw_hashed = hash_password(pw) if pw else ""
+        pw_hashed = hash_password(pw)
         with get_db() as cur:
             cur.execute("INSERT INTO coop_admins (username, display_name, password) VALUES (%s, %s, %s) RETURNING *",
                         (d.get("username", ""), d.get("display_name", ""), pw_hashed))
@@ -457,6 +477,8 @@ def api_add_admin():
 
 @bp.route("/api/admin/admins/<int:aid>", methods=["DELETE"])
 def api_delete_admin(aid):
+    if not audit.is_owner():
+        return jsonify({"error": "Удалять администраторов может только владелец"}), 403
     try:
         with get_db() as cur:
             cur.execute("DELETE FROM coop_admins WHERE id = %s", (aid,))

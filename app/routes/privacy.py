@@ -20,9 +20,9 @@ LEGAL_VERSION = "2026-10-28"
 
 
 def _client_ip() -> str:
-    """The visitor's address behind the proxies (the leftmost X-Forwarded-For)."""
-    fwd = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-    return fwd or request.headers.get("X-Real-IP") or request.remote_addr or ""
+    """The visitor's address: nginx sets X-Real-IP itself, while the leftmost
+    X-Forwarded-For is whatever the visitor chose to send."""
+    return (request.headers.get("X-Real-IP") or request.remote_addr or "")[:64]
 
 
 def log_consent(cur, user_id, kind: str, granted: bool):
@@ -151,7 +151,7 @@ def delete_account():
                    full_name = 'Удалённый пользователь',
                    email = %s, phone = NULL, address = '',
                    telegram_username = '', telegram_chat_id = NULL,
-                   password = %s, password_changed_at = NOW(),
+                   password = %s, password_changed_at = date_trunc('second', NOW()),
                    is_blocked = TRUE, is_leader = FALSE, leader_can_write = FALSE, is_supplier = FALSE,
                    notify_email = FALSE, marketing_consent = FALSE, marketing_consent_at = NULL,
                    pd_consent_at = NULL, avatar_url = '', deleted_at = NOW()

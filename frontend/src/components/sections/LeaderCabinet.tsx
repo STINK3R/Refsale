@@ -285,6 +285,8 @@ function OrderDrawer({ order, onClose, onChanged }: { order: LeaderOrder; onClos
   };
 
   const closed = status === 'done' || status === 'cancelled';
+  // Confirming the order and handing it over are the manager's steps
+  const nextSteps = status === 'accepted' ? ['processing', 'shipping'] : status === 'processing' ? ['shipping'] : [];
   return (
     <Drawer
       title={`Заказ №${order.id}`}
@@ -310,9 +312,9 @@ function OrderDrawer({ order, onClose, onChanged }: { order: LeaderOrder; onClos
           </span>
         </div>
         <StatusTrack status={status} history={history} />
-        {canWrite && !closed && (
+        {canWrite && nextSteps.length > 0 && (
           <select value={status} onChange={(e) => changeStatus(e.target.value)} className="field !py-2 text-[13px]" aria-label="Статус заказа">
-            {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            {[status, ...nextSteps].map((k) => <option key={k} value={k}>{STATUS_LABEL[k]}</option>)}
           </select>
         )}
         <ItemsList items={parseItems(order.items)} />

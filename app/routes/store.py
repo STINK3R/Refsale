@@ -18,6 +18,7 @@ in their buyers' chats and move their orders along (leader_can_write).
 """
 
 import json
+import re
 import secrets
 
 from flask import Blueprint, request, jsonify
@@ -205,17 +206,21 @@ def order_status_history(cur, order_id: int) -> dict:
     return {r["status"]: r["at"].isoformat() for r in cur.fetchall() if r.get("at")}
 
 
-def apply_order_status(cur, order_id: int, new_status: str, by: str = "admin"):
+def apply_order_status(cur, order_id: int, new_status: str, by: str = "admin", only_from=None):
     """Move an order to `new_status`, post a chat note and email the buyer.
 
     Returns (order_dict, error_message).
     """
     if new_status not in STORE_STATUSES:
         return None, "Неизвестный статус"
-    cur.execute("SELECT * FROM coop_orders WHERE id = %s LIMIT 1", (order_id,))
+    # Locked: the buyer cancelling and the manager confirming at the same
+    # moment go one after the other, and the codes below are returned once
+    cur.execute("SELECT * FROM coop_orders WHERE id = %s LIMIT 1 FOR UPDATE", (order_id,))
     order = cur.fetchone()
     if not order:
         return None, "Заказ не найден"
+    if only_from is not None and order.get("status") not in only_from:
+        return None, "Статус заказа уже изменился. Обновите страницу"
     old_status = order.get("status")
     if old_status == new_status:
         return _row_to_dict(order), None
@@ -229,6 +234,21 @@ def apply_order_status(cur, order_id: int, new_status: str, by: str = "admin"):
     )
     updated = _row_to_dict(cur.fetchone())
     log_order_status(cur, order_id, new_status)
+    # A cancelled order gives its promo codes back (and takes them again if
+    # the manager reopens it): limited codes are not burnt by cancelled orders
+    if "cancelled" in (old_status, new_status):
+        used = order.get("promo_codes") or ([order["promo_code"]] if order.get("promo_code") else [])
+        if isinstance(used, str):
+            try:
+                used = json.loads(used)
+            except ValueError:
+                used = []
+        used = sorted({str(c).upper() for c in used if c})
+        if used:
+            cur.execute(
+                "UPDATE ref_promos SET current_uses = GREATEST(0, current_uses + %s) WHERE UPPER(code) = ANY(%s)",
+                (-1 if new_status == "cancelled" else 1, used),
+            )
 
     if confirming and new_status == 'accepted':
         note = ("✅ Подтверждено: оплата получена, заказ принят в работу. "
@@ -711,6 +731,20 @@ def store_create_order():
                 has_prior_order = bool(cur.fetchone())
                 if not first_coupon or first_coupon.get("used_at") or first_coupon.get("expired") or has_prior_order:
                     return jsonify({"error": "Подарок первой покупки больше недоступен. Обновите корзину.", "first_purchase_coupon_invalid": True}), 400
+                # One gift per person, not per account: a new account is free,
+                # a phone number is not
+                digits = re.sub(r"\D", "", phone)[-10:]
+                if len(digits) < 10:
+                    return jsonify({"error": "Укажите телефон: подарок за первую покупку даётся один раз на номер", "phone_required": True}), 400
+                # Two new accounts with one number at the same moment
+                cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"gift:{digits}",))
+                cur.execute(
+                    """SELECT 1 FROM coop_orders WHERE user_id IS DISTINCT FROM %s AND status <> 'cancelled'
+                         AND RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = %s LIMIT 1""",
+                    (uid, digits),
+                )
+                if cur.fetchone():
+                    return jsonify({"error": "С этим номером уже был заказ, поэтому подарок за первую покупку не действует", "first_purchase_coupon_invalid": True}), 400
 
             promos = []
             # Stable lock order avoids deadlocks when a cart redeems several
@@ -810,7 +844,8 @@ def store_create_order():
                  round(discount, 2),
                  promo["id"] if promo else None,
                  promo.get("leader_id") if promo else None,
-                 float(promo.get("reward_amount") or 0) if promo else 0,
+                 # No reward for a leader's purchase with their own code
+                 float(promo.get("reward_amount") or 0) if promo and promo.get("leader_id") != uid else 0,
                  contact_method, first_coupon_code or None)
             )
             order = _row_to_dict(cur.fetchone())
@@ -920,9 +955,9 @@ def store_cancel_order(oid):
                 return jsonify({"error": "Заказ не найден"}), 404
             if o.get("status") != "new":
                 return jsonify({"error": "Заказ уже подтверждён — напишите в чат, чтобы отменить"}), 409
-            updated, aerr = apply_order_status(cur, oid, "cancelled", by=f"buyer {uid}")
+            updated, aerr = apply_order_status(cur, oid, "cancelled", by=f"buyer {uid}", only_from=("new",))
             if aerr:
-                return jsonify({"error": aerr}), 400
+                return jsonify({"error": aerr}), 409
         return jsonify(updated)
     except Exception as e:
         print(f"[/api/store/orders/{oid}/cancel] {e}")
@@ -1082,14 +1117,25 @@ def leader_set_order_status(oid):
     if not leader.get("leader_can_write"):
         return jsonify({"error": "Режим только просмотра"}), 403
     status = (request.json or {}).get("status") or ""
+    # Forward through the working steps only. Taking the money ("принят") and
+    # handing the order over ("выдан", which pays the leader's own reward) stay
+    # with the manager.
+    steps = {"processing": ("accepted",), "shipping": ("accepted", "processing")}
+    if status not in steps:
+        return jsonify({"error": "Этот статус ставит менеджер"}), 403
     try:
         with get_db() as cur:
-            if not _leader_order(cur, leader["id"], oid):
+            order = _leader_order(cur, leader["id"], oid)
+            if not order:
                 return jsonify({"error": "Заказ не найден"}), 404
-            updated, aerr = apply_order_status(cur, oid, status, by=f"leader {leader['id']}")
+            if order.get("user_id") == leader["id"]:
+                return jsonify({"error": "Статус своего заказа меняет менеджер"}), 403
+            if order.get("status") not in steps[status]:
+                return jsonify({"error": "Сначала менеджер подтвердит заказ" if order.get("status") == "new" else "Вернуть заказ назад может только менеджер"}), 409
+            updated, aerr = apply_order_status(cur, oid, status, by=f"leader {leader['id']}", only_from=steps[status])
             if aerr:
-                return jsonify({"error": aerr}), 400
-        return jsonify(updated)
+                return jsonify({"error": aerr}), 409
+        return jsonify({"id": oid, "status": updated["status"]})
     except Exception as e:
         print(f"[/api/leader/orders/{oid}/status] {e}")
         return jsonify({"error": "Ошибка сервера"}), 500

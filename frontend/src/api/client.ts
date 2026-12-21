@@ -329,14 +329,14 @@ export interface StoreOrderPayload {
   items: { id: number; qty: number; variant_id?: number | null; variant_comment?: string }[];
 }
 
-export async function createStoreOrder(data: StoreOrderPayload): Promise<{ order?: Order; error?: string; promo_invalid?: boolean; promo_code?: string; first_purchase_coupon_invalid?: boolean }> {
+export async function createStoreOrder(data: StoreOrderPayload): Promise<{ order?: Order; error?: string; promo_invalid?: boolean; promo_code?: string; first_purchase_coupon_invalid?: boolean; phone_required?: boolean }> {
   const res = await fetch(API_BASE + '/api/store/orders', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
   const body = await res.json().catch(() => ({ error: 'Ошибка сервера' }));
-  if (!res.ok) return { error: body.error || 'Не удалось оформить заказ', promo_invalid: !!body.promo_invalid, promo_code: body.promo_code, first_purchase_coupon_invalid: !!body.first_purchase_coupon_invalid };
+  if (!res.ok) return { error: body.error || 'Не удалось оформить заказ', promo_invalid: !!body.promo_invalid, promo_code: body.promo_code, first_purchase_coupon_invalid: !!body.first_purchase_coupon_invalid, phone_required: !!body.phone_required };
   return { order: body as Order };
 }
 

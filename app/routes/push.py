@@ -16,7 +16,8 @@ from flask import Blueprint, request, jsonify
 
 from ..auth import require_auth
 from ..db import get_db
-from ..notify import vapid_public_key, notify_user, push_many
+from ..notify import MAX_DEVICES, push_endpoint_ok, vapid_public_key, notify_user, push_many
+from ..utils import rate_limited
 
 bp = Blueprint('push', __name__)
 
@@ -32,6 +33,8 @@ def push_key():
 
 @bp.route("/api/push/subscribe", methods=["POST"])
 def push_subscribe():
+    if rate_limited(20, "push-subscribe"):
+        return jsonify({"error": "Слишком много попыток. Подождите минуту."}), 429
     uid, err = require_auth()
     if err:
         return err
@@ -39,7 +42,7 @@ def push_subscribe():
     endpoint = str(sub.get("endpoint") or "")
     keys = sub.get("keys") or {}
     p256dh, auth = str(keys.get("p256dh") or ""), str(keys.get("auth") or "")
-    if not endpoint.startswith("https://") or len(endpoint) > 1000 or not p256dh or not auth:
+    if len(endpoint) > 1000 or not push_endpoint_ok(endpoint) or not p256dh or not auth or len(p256dh) > 200 or len(auth) > 100:
         return jsonify({"error": "Неверная подписка"}), 400
     agent = (request.headers.get("User-Agent") or "")[:300]
     with get_db() as cur:
@@ -50,6 +53,12 @@ def push_subscribe():
                ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh,
                    auth = EXCLUDED.auth, user_agent = EXCLUDED.user_agent""",
             (uid, endpoint, p256dh, auth, agent),
+        )
+        # Old devices give way to new ones
+        cur.execute(
+            """DELETE FROM ref_push_subscriptions WHERE user_id = %s AND id NOT IN
+               (SELECT id FROM ref_push_subscriptions WHERE user_id = %s ORDER BY (endpoint = %s) DESC, id DESC LIMIT %s)""",
+            (uid, uid, endpoint, MAX_DEVICES),
         )
     return jsonify({"ok": True})
 
@@ -67,6 +76,8 @@ def push_unsubscribe():
 
 @bp.route("/api/push/test", methods=["POST"])
 def push_test():
+    if rate_limited(5, "push-test"):
+        return jsonify({"error": "Слишком много попыток. Подождите минуту."}), 429
     uid, err = require_auth()
     if err:
         return err

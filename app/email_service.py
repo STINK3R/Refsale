@@ -2,6 +2,7 @@
 Email sending and HTML templates.
 """
 
+import html as _html_mod
 import json
 import socket
 import smtplib
@@ -18,6 +19,12 @@ def _ipv4_getaddrinfo(*args, **kwargs):
     res = _orig_getaddrinfo(*args, **kwargs)
     return [r for r in res if r[0] == socket.AF_INET]
 socket.getaddrinfo = _ipv4_getaddrinfo
+
+def _e(value) -> str:
+    """Text for a letter. Some names are stored already escaped and some are
+    not, so undo first: the result is safe and never escaped twice."""
+    return _html_mod.escape(_html_mod.unescape(str(value or "")))
+
 
 def _send_email_sync(to: str, subject: str, html_body: str):
     if not SMTP_ENABLED or not to:
@@ -78,6 +85,7 @@ def _email_wrapper(content: str) -> str:
 
 def email_order_new_message(name: str, email: str, order_id: int):
     """Notify the buyer that the administration replied in the order chat."""
+    name = _e(name)
     website_url = SITE_DOMAIN
     content = f"""
     <div style="text-align:center;margin-bottom:24px">
@@ -99,6 +107,7 @@ def email_order_new_message(name: str, email: str, order_id: int):
 
 
 def email_forgot_password(name: str, email: str, reset_url: str):
+    name = _e(name)
     content = f"""
     <div style="text-align:center;margin-bottom:24px">
       <table width="64" height="64" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:0 auto 12px auto">
@@ -123,12 +132,13 @@ def email_forgot_password(name: str, email: str, reset_url: str):
 
 def email_admin_new_order(order_id: int, full_name: str, phone: str, total: float, items_str: str):
     """Send email notification to admin about a new order."""
+    full_name, phone = _e(full_name), _e(phone)
     if not ADMIN_NOTIFY_EMAIL:
         return
     try:
         items = json.loads(items_str) if isinstance(items_str, str) else items_str
         rows = "".join(
-            f"<tr><td style='padding:8px 12px;border-bottom:1px solid #f0f0f0;font-size:13px;color:#333'>{it.get('name','')}</td>"
+            f"<tr><td style='padding:8px 12px;border-bottom:1px solid #f0f0f0;font-size:13px;color:#333'>{_e(it.get('name',''))}</td>"
             f"<td style='padding:8px 12px;border-bottom:1px solid #f0f0f0;text-align:center;font-size:13px;color:#666'>{it.get('qty',1)}</td>"
             f"<td style='padding:8px 12px;border-bottom:1px solid #f0f0f0;text-align:right;font-size:13px;font-weight:600;color:#333'>{int(float(it.get('price',0)) * it.get('qty',1)):,} ₽</td></tr>"
             for it in items
@@ -171,6 +181,7 @@ def email_admin_new_order(order_id: int, full_name: str, phone: str, total: floa
 
 def email_user_blocked(full_name: str, email: str):
     """Send block notification email."""
+    full_name = _e(full_name)
     content = f"""
     <div style="text-align:center;margin-bottom:24px">
       <table width="64" height="64" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:0 auto 12px auto">
@@ -220,7 +231,7 @@ def _store_items_table(items_str) -> str:
         base = float(it.get("base_price", price) or price)
         old = (f"<span style='color:#aaa;text-decoration:line-through;font-weight:400;margin-right:6px'>{int(base * qty):,} ₽</span>"
                if base > price else "")
-        rows += (f"<tr><td style='padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:14px;color:#333'>{it.get('name','')}</td>"
+        rows += (f"<tr><td style='padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:14px;color:#333'>{_e(it.get('name',''))}</td>"
                  f"<td style='padding:10px 12px;border-bottom:1px solid #f0f0f0;text-align:center;font-size:14px;color:#666'>{qty}</td>"
                  f"<td style='padding:10px 12px;border-bottom:1px solid #f0f0f0;text-align:right;font-size:14px;font-weight:600;color:#333;white-space:nowrap'>{old}{int(price * qty):,} ₽</td></tr>")
     if not rows:
@@ -232,6 +243,7 @@ def _store_items_table(items_str) -> str:
 
 
 def email_store_welcome(name: str, email: str):
+    name = _e(name)
     content = f"""
     <h2 style="margin:0 0 12px;color:#8A6A2F;font-size:22px;font-weight:700;text-align:center">Добро пожаловать, {name}!</h2>
     <p style="color:#444;font-size:15px;line-height:1.6;margin:0 0 16px">Аккаунт на <b>RefSale</b> создан и уже активен. Теперь вы можете оформлять заказы, задавать вопросы площадке и следить за статусами заказов.</p>
@@ -243,6 +255,7 @@ def email_store_welcome(name: str, email: str):
 
 
 def email_store_order_received(name: str, email: str, order_id: int, total: float, items_str):
+    name = _e(name)
     content = f"""
     <h2 style="margin:0 0 6px;color:#8A6A2F;font-size:22px;font-weight:700;text-align:center">Заказ #{order_id} получен</h2>
     <p style="margin:0 0 18px;color:#888;font-size:14px;text-align:center">Здравствуйте, {name}!</p>
@@ -259,6 +272,7 @@ def email_store_order_received(name: str, email: str, order_id: int, total: floa
 
 
 def email_store_order_status(name: str, email: str, order_id: int, total: float, status: str, items_str=None):
+    name = _e(name)
     info = STORE_STATUS_INFO.get(status)
     if not info:
         return

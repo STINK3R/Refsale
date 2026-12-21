@@ -11,7 +11,7 @@ import secrets
 from flask import Blueprint, request, jsonify
 
 from ..db import get_db, _row_to_dict, _rows_to_list
-from ..utils import rate_limited, rate_limited_auth, check_brute_force, record_login_fail, record_login_success, hash_password, verify_password, sanitize_string, validate_upload, sanitize_image_urls, public_name
+from ..utils import login_wait, login_result, upload_quota_left, rate_limited, rate_limited_auth, check_brute_force, record_login_fail, record_login_success, hash_password, verify_password, sanitize_string, validate_upload, sanitize_image_urls, public_name
 from ..auth import create_user_token, require_auth, require_self, claimed_user_id, invalidate_user_tokens
 from ..email_service import email_forgot_password
 from ..config import UPLOAD_DIR
@@ -49,13 +49,19 @@ def api_public_upload():
     is_valid, err_msg = validate_upload(f)
     if not is_valid:
         return jsonify({"error": err_msg}), 400
+    f.seek(0, 2)
+    size = f.tell()
+    f.seek(0)
+    if size > upload_quota_left(UPLOAD_DIR, uid):
+        return jsonify({"error": "На сегодня лимит загрузок исчерпан. Попробуйте завтра."}), 429
     ext = f.filename.rsplit(".", 1)[-1].lower() if "." in f.filename else "bin"
     prefix = sanitize_string(request.form.get("prefix", "file"), 50)
     prefix = prefix.replace('/', '_').replace('\\', '_').replace('..', '_')
     # Force user prefix so uploaded files are traceable
     prefix = f"u{uid}_{prefix}"
     old_url = request.form.get("old_url", "")
-    filename = f"{prefix}_{int(time.time() * 1000)}.{ext}"
+    # Random, not a timestamp: a photo from a private chat must not be guessable
+    filename = f"{prefix}_{secrets.token_urlsafe(16)}.{ext}"
     filepath = os.path.join(UPLOAD_DIR, filename)
     f.save(filepath)
     public_url = f"/uploads/{filename}"
@@ -92,6 +98,10 @@ def api_login():
         return jsonify({"error": "Заполните все поля"}), 400
     try:
         with get_db() as cur:
+            guard = f"user:{email or legacy_phone}"
+            wait = login_wait(cur, guard)
+            if wait:
+                return jsonify({"error": f"Слишком много неверных паролей. Попробуйте через {wait} с. или восстановите пароль."}), 429
             user = None
             if email:
                 cur.execute("SELECT * FROM coop_users WHERE LOWER(email) = %s LIMIT 1", (email,))
@@ -102,10 +112,12 @@ def api_login():
                 user = cur.fetchone()
             if not user:
                 record_login_fail()
+                login_result(cur, guard, False)
                 return jsonify({"error": "Неверный email или пароль"}), 401
             stored_pw = user.get("password", "")
             if not verify_password(password, stored_pw):
                 record_login_fail()
+                login_result(cur, guard, False)
                 return jsonify({"error": "Неверный email или пароль"}), 401
             # Auto-upgrade legacy SHA-256 hash to bcrypt
             if not stored_pw.startswith('$2b$') and not stored_pw.startswith('$2a$'):
@@ -115,6 +127,7 @@ def api_login():
                 return jsonify({"error": "Аккаунт заблокирован. Напишите нам — разберёмся."}), 403
             user.pop("password", None)
             record_login_success()
+            login_result(cur, guard, True)
             return jsonify({"user": user, "token": create_user_token(user["id"])})
     except Exception as e:
         return jsonify({"error": "Ошибка входа"}), 500
@@ -177,6 +190,8 @@ def api_update_user(user_id):
     # Email and password are how the account is recovered: changing them needs
     # the current password, so a stolen session can't turn into a stolen account.
     if ("password" in updates or "email" in updates) and current.get("password"):
+        if rate_limited(6, "current-password"):
+            return jsonify({"error": "Слишком много попыток. Подождите минуту."}), 429
         if not verify_password((d.get("current_password") or "").strip(), current["password"]):
             return jsonify({"error": "Введите текущий пароль, чтобы сменить email или пароль", "need_current_password": True}), 403
     if "email" in updates:
@@ -204,7 +219,7 @@ def api_update_user(user_id):
                 # Kills every token issued before now — including any an
                 # attacker may be holding, which is the point of the change.
                 cur.execute(
-                    "UPDATE coop_users SET password_changed_at = NOW() WHERE id = %s",
+                    "UPDATE coop_users SET password_changed_at = date_trunc('second', NOW()) WHERE id = %s",
                     (user_id,)
                 )
         if password_changed:
@@ -294,7 +309,7 @@ def api_reset_password():
             if not reset:
                 return jsonify({"error": "Ссылка устарела или уже использована. Запросите новую."}), 400
             cur.execute(
-                "UPDATE coop_users SET password = %s, password_changed_at = NOW() WHERE id = %s",
+                "UPDATE coop_users SET password = %s, password_changed_at = date_trunc('second', NOW()) WHERE id = %s",
                 (hash_password(new_password), reset['user_id'])
             )
             cur.execute("UPDATE coop_password_reset_tokens SET used = TRUE WHERE id = %s", (reset['id'],))
@@ -456,17 +471,19 @@ def api_add_review():
 # ── Misc ───────────────────────────────────────
 
 
-# Keys that must never leave the server through the public settings endpoint.
-# coop_settings holds the admin master password alongside harmless UI flags, so
-# anything secret-looking is filtered out by name — a blocklist by pattern keeps
-# future keys safe too.
-_SECRET_SETTING_KEYS = {"telegram_admin_chat_ids"}
-_SECRET_SETTING_PATTERNS = ("password", "secret", "token", "api_key", "apikey")
+# What the site shows and the admin's settings page edits. coop_settings also
+# holds the master password, the push signing key and markups, so both the
+# public read and the admin write go by this list, not by a list of exceptions.
+_PUBLIC_SETTING = re.compile(
+    r"contact_(label|phone|email|tg|wa|max)_[12]"
+    r"|legal_(name|inn|ogrn|address|email|phone|hosting)"
+    r"|about_(buyer|leader|supplier)_(title|text|short)"
+    r"|faq_json|ref_promos_enabled|kokonkoop_enabled"
+)
 
 
-def _is_secret_setting(key: str) -> bool:
-    k = (key or "").lower()
-    return k in _SECRET_SETTING_KEYS or any(p in k for p in _SECRET_SETTING_PATTERNS)
+def is_public_setting(key: str) -> bool:
+    return bool(_PUBLIC_SETTING.fullmatch(key or ""))
 
 
 @bp.route("/api/settings")
@@ -475,7 +492,7 @@ def api_settings():
         with get_db() as cur:
             cur.execute("SELECT key, value FROM coop_settings")
             rows = cur.fetchall()
-        settings = {r["key"]: r["value"] for r in (rows or []) if not _is_secret_setting(r["key"])}
+        settings = {r["key"]: r["value"] for r in (rows or []) if is_public_setting(r["key"])}
         return jsonify(settings)
     except Exception as e:
         print(f"⚠️ Settings fetch error: {e}")
@@ -542,6 +559,9 @@ def api_create_forum_post():
             if user_id:
                 cur.execute("SELECT full_name FROM coop_users WHERE id = %s", (user_id,))
                 user_name = public_name(((cur.fetchone() or {}).get("full_name")) or user_name)
+            else:
+                # Anyone can type any name here, "RefSale" included: mark it
+                user_name = f"{user_name[:190] or 'Гость'} (гость)"
             cur.execute(
                 "INSERT INTO coop_forum_posts (forum_id, user_id, user_name, text, images) VALUES (%s, %s, %s, %s, %s) RETURNING *",
                 (forum_id, user_id, user_name, text, images)

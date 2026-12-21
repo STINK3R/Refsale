@@ -70,6 +70,7 @@ export default function CheckoutModal() {
     setSending(false);
     if (res.promo_invalid && res.promo_code) removePromo(res.promo_code);
     if (res.first_purchase_coupon_invalid) setFirstPurchaseCoupon(null);
+    if (res.phone_required) setMoreOpen(true);
     if (!res.order) { setError(res.error || 'Не удалось оформить заказ'); return; }
     setFirstPurchaseCoupon(null);
     clearCart();
