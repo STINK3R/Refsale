@@ -445,8 +445,12 @@ def api_admin_vote_results():
                 "Цена безнал", "Цена нал", "Наша цена", "Голосов", "Показывается"])
     rows = [(c, it) for c in cats for it in c["items"]]
     rows.sort(key=lambda x: -int(x[1].get("votes") or 0))
+    def cell(value):
+        """Text from a supplier's price list: Excel must not run it as a formula."""
+        value = str(value or "")
+        return "'" + value if value[:1] in ("=", "+", "-", "@", "\t", "\r") else value
     for c, it in rows:
-        w.writerow([c["name"], it["name"], it["brand"], it["box_weight"], it["packing"],
+        w.writerow([cell(c["name"]), cell(it["name"]), cell(it["brand"]), cell(it["box_weight"]), cell(it["packing"]),
                     it.get("price_cashless") or "", it.get("price_cash") or "", it.get("price") or "",
                     it.get("votes") or 0, "да" if it.get("is_active") else "нет"])
     data = "﻿" + out.getvalue()

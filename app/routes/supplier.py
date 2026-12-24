@@ -100,6 +100,17 @@ def _own_product(cur, sid: int, pid: int):
     return cur.fetchone()
 
 
+def _own_photos(cur, sid: int, urls: list, pid: int | None = None) -> list:
+    """Photos this supplier uploaded, or that the product already has (the
+    admin may have replaced one). Another product's photo is not theirs to
+    list: it would vanish with their product."""
+    kept = set()
+    if pid:
+        cur.execute("SELECT url FROM coop_product_images WHERE product_id = %s", (pid,))
+        kept = {r["url"] for r in cur.fetchall()}
+    return [u for u in dict.fromkeys(urls) if u in kept or u.startswith(f"/uploads/u{sid}_")]
+
+
 def _set_images(cur, pid: int, urls: list):
     cur.execute("DELETE FROM coop_product_images WHERE product_id = %s", (pid,))
     for i, url in enumerate(urls):
@@ -241,7 +252,7 @@ def supplier_add_product():
              d["category_id"], d.get("subcategory_id"), d.get("is_available", True), sup["id"]),
         )
         pid = cur.fetchone()["id"]
-        _set_images(cur, pid, images)
+        _set_images(cur, pid, _own_photos(cur, sup["id"], images))
     return jsonify({"id": pid, "moderation": "pending"}), 201
 
 
@@ -258,6 +269,8 @@ def supplier_edit_product(pid):
         if not row:
             return jsonify({"error": "Товар не найден"}), 404
         images = d.pop("images", None)
+        if images is not None:
+            images = _own_photos(cur, sup["id"], images, pid)
         # The form sends every field: only a real change goes back to review,
         # and a product returned for rework goes back when it is saved again
         changed = any(k in _CONTENT and _differs(row.get(k), v) for k, v in d.items())
@@ -482,15 +495,19 @@ def admin_moderate_product(pid):
     if decision not in ("approve", "reject"):
         return jsonify({"error": "approve или reject"}), 400
     note = sanitize_string(d.get("note") or "", 500)
+    seen = str(d.get("submitted_at") or "") or None  # the version the admin was looking at
     with get_db() as cur:
+        cur.execute("SELECT submitted_at FROM coop_products WHERE id = %s AND seller_id IS NOT NULL FOR UPDATE", (pid,))
+        now = cur.fetchone()
+        if not now:
+            return jsonify({"error": "Товар поставщика не найден"}), 404
+        if decision == "approve" and (now["submitted_at"].isoformat() if now["submitted_at"] else None) != seen:
+            return jsonify({"error": "Поставщик изменил товар, пока вы его смотрели. Проверьте новую версию.", "changed": True}), 409
         cur.execute(
-            "UPDATE coop_products SET moderation = %s, moderation_note = %s WHERE id = %s AND seller_id IS NOT NULL "
-            "RETURNING id, name, seller_id",
+            "UPDATE coop_products SET moderation = %s, moderation_note = %s WHERE id = %s RETURNING id, name, seller_id",
             ("approved" if decision == "approve" else "rejected", note, pid),
         )
         row = cur.fetchone()
-    if not row:
-        return jsonify({"error": "Товар поставщика не найден"}), 404
     ok = decision == "approve"
     notify_user(
         row["seller_id"], key=f"supplier-product:{pid}",

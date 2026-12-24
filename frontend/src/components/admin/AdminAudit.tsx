@@ -14,6 +14,7 @@ type AdminStat = { admin_username: string; admin_name: string; admin_id: number;
 
 const ENTITIES: Record<string, string> = {
   review: 'Отзывы', product: 'Товары', product_image: 'Фото товаров', category: 'Категории', subcategory: 'Подкатегории', user: 'Покупатели',
+  poker: 'Покер', kokon: 'Кооператив',
   admin: 'Администраторы', forum_post: 'Форум', forum: 'Форумы', support_message: 'Сообщения обращений', support_ticket: 'Обращения',
   order_message: 'Сообщения в чатах заказов', order: 'Заказы', promo: 'Промокоды', settings: 'Настройки', file: 'Файлы', news: 'Новости',
   news_comment: 'Комментарии к новостям', compare_shop: 'Магазины сравнения', vote: 'Голосование', vote_category: 'Категории голосования',

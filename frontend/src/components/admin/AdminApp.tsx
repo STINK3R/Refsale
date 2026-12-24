@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, Box, ChevronRight, ClipboardList, Dices, Headset, LayoutGrid, LoaderCircle, LogOut, MessageCircle, Newspaper, Package, Shield, Store, UsersRound, Vote } from 'lucide-react';
-import { adminLogin, adminRequest, adminSession, clearAdminSession } from '../../api/adminClient';
+import { adminLogin, adminLogout, adminRequest, adminWho, type AdminWho } from '../../api/adminClient';
 import AdminStore from './AdminStore';
 import AdminCatalog from './AdminCatalog';
 import AdminSupport from './AdminSupport';
@@ -15,8 +15,8 @@ export type AdminNotice = (message: string, type?: 'success' | 'error') => void;
 const plate = 'bg-card border-2 border-ink rounded-[22px] shadow-[0_5px_0_#111]';
 
 export default function AdminApp() {
-  const [session, setSession] = useState(() => adminSession());
-  const [checking, setChecking] = useState(Boolean(adminSession()?.token));
+  const [session, setSession] = useState<AdminWho | null>(null);
+  const [checking, setChecking] = useState(true);
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
@@ -29,24 +29,18 @@ export default function AdminApp() {
   const [gameEnabled, setGameEnabled] = useState(false);
   const [coopBusy, setCoopBusy] = useState(false);
   // The register of admin actions is the owner's: the master «admin» login
-  const [isOwner, setIsOwner] = useState(false);
+  const isOwner = Boolean(session?.is_owner);
 
   const notify: AdminNotice = useCallback((text, type = 'success') => {
     setNotice({ text, type });
     window.setTimeout(() => setNotice(null), 3600);
   }, []);
 
-  const verify = useCallback(async () => {
-    if (!adminSession()?.token) { setChecking(false); return; }
-    try {
-      await adminRequest('/api/admin/data');
-      setSession(adminSession());
-    } catch {
-      clearAdminSession(); setSession(null);
-    } finally { setChecking(false); }
+  useEffect(() => {
+    let alive = true;
+    void adminWho().then((who) => { if (alive) { setSession(who); setChecking(false); } });
+    return () => { alive = false; };
   }, []);
-
-  useEffect(() => { void verify(); }, [verify]);
   useEffect(() => { setActiveTab(0); }, [section]);
   useEffect(() => {
     const expired = () => { setSession(null); setSection(null); setLoginError('Сессия завершилась. Войдите снова.'); };
@@ -72,7 +66,6 @@ export default function AdminApp() {
   useEffect(() => {
     if (!session) return;
     const load = async () => {
-      try { setIsOwner(Boolean((await adminRequest<{ is_owner: boolean }>('/api/admin/whoami')).is_owner)); } catch { setIsOwner(false); }
       try {
         const settings = await adminRequest<Record<string, string>>('/api/settings');
         setCoopEnabled(settings.kokonkoop_enabled === 'true');
@@ -97,15 +90,18 @@ export default function AdminApp() {
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setLoginError('');
     try {
-      const result = await adminLogin(login.trim(), password);
-      setSession(adminSession()); setPassword('');
-      await adminRequest('/api/admin/data');
-      notify(`Добро пожаловать, ${String(result.admin.display_name || result.admin.username || 'администратор')}`);
+      const who = await adminLogin(login.trim(), password);
+      setSession(who); setPassword('');
+      notify(`Добро пожаловать, ${who.display_name || who.username || 'администратор'}`);
     } catch (error) { setLoginError((error as Error).message || 'Не удалось войти'); }
     setBusy(false);
   };
 
-  const logout = () => { clearAdminSession(); setSession(null); setSection(null); setLogin(''); setPassword(''); };
+  const logout = async () => {
+    try { await adminLogout(); }
+    catch (error) { notify((error as Error).message || 'Не удалось выйти. Проверьте интернет.', 'error'); return; }
+    setSession(null); setSection(null); setLogin(''); setPassword(''); setLoginError('');
+  };
   const toggleSection = async (what: 'coop' | 'game') => {
     setCoopBusy(true);
     try {
@@ -120,7 +116,7 @@ export default function AdminApp() {
   };
 
   if (checking) return <div className="min-h-screen bg-bg grid place-items-center"><LoaderCircle className="animate-spin text-primary" size={30} /></div>;
-  if (!session?.token) return (
+  if (!session) return (
     <main className="min-h-screen bg-bg px-4 py-12 grid place-items-center">
       <form onSubmit={submit} className={`${plate} w-full max-w-[440px] p-7 sm:p-9`}>
         <div className="w-14 h-14 rounded-[18px] bg-sun border-2 border-ink grid place-items-center mb-6"><Shield size={26} /></div>
@@ -155,7 +151,7 @@ export default function AdminApp() {
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {section && <button onClick={() => setSection(null)} className="admin-top-btn" aria-label="Разделы" title="Разделы"><ArrowLeft size={15} /><span className="hidden sm:inline">Разделы</span></button>}
             <a href="/" className="admin-top-btn" aria-label="Открыть сайт RefSale" title="Открыть сайт RefSale"><ArrowUpRight size={15} /><span className="hidden sm:inline">На сайт</span></a>
-            <button onClick={logout} className="admin-top-btn" title="Выйти" aria-label="Выйти из админки"><LogOut size={15} /><span className="hidden sm:inline">Выйти</span></button>
+            <button onClick={() => void logout()} className="admin-top-btn" title="Выйти" aria-label="Выйти из админки"><LogOut size={15} /><span className="hidden sm:inline">Выйти</span></button>
           </div>
         </div>
         {section && <nav className="max-w-[1480px] mx-auto px-4 sm:px-7 pb-3 flex gap-2 overflow-x-auto" aria-label={`${selected?.title}: разделы`}>
@@ -165,8 +161,8 @@ export default function AdminApp() {
 
       <main className="max-w-[1480px] mx-auto px-4 sm:px-7 py-7 sm:py-10">
         {!section ? <>
-          <div className="mb-7"><div className="text-[11px] uppercase tracking-[0.14em] text-muted font-bold">Панель управления</div><h1 className="font-display text-[32px] mt-2">Разделы проекта</h1><p className="text-[13px] text-muted mt-2">Управляйте магазином, каталогом, обращениями и модерацией.</p></div>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="mb-5 sm:mb-7"><div className="text-[11px] uppercase tracking-[0.14em] text-muted font-bold">Панель управления</div><h1 className="font-display text-[26px] sm:text-[32px] mt-2">Разделы проекта</h1><p className="text-[13px] text-muted mt-2">Управляйте магазином, каталогом, обращениями и модерацией.</p></div>
+          <div className="grid gap-3 sm:gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <SectionCard icon={<Store />} title="Магазин RefSale" description="Заказы, чаты, промокоды, лидеры мнений и настройки сайта" badge={badges.orders} onClick={() => setSection('store')} featured />
             <SectionCard icon={<Package />} title="Каталог" description="Товары площадки, модерация поставщиков, категории и покупатели" badge={badges.suppliers} onClick={() => setSection('catalog')} />
             <SectionCard icon={<Dices />} title="Покер" description="Игроки, столы, турниры и призы, карточки героев, магазин игры и её настройки" href="/poker/admin" />
@@ -199,13 +195,13 @@ export default function AdminApp() {
 }
 
 function SectionCard({ icon, title, description, badge, onClick, href, featured = false }: { icon: React.ReactNode; title: string; description: string; badge?: number; onClick?: () => void; /** раздел живёт на своей странице */ href?: string; featured?: boolean }) {
-  const look = `relative block text-left ${plate} p-6 min-h-[170px] hover:-translate-y-0.5 transition-transform cursor-pointer ${featured ? 'bg-sun' : 'bg-card'} ${badge ? 'ring-2 ring-danger/30' : ''}`;
+  const look = `relative block text-left ${plate} p-4 max-sm:flex max-sm:items-center max-sm:gap-3.5 sm:p-6 sm:min-h-[170px] hover:-translate-y-0.5 transition-transform cursor-pointer ${featured ? 'bg-sun' : 'bg-card'} ${badge ? 'ring-2 ring-danger/30' : ''}`;
   const body = <>
-    {!!badge && <Badge className="absolute right-4 top-4 min-w-8 h-8 text-[13px] shadow-[0_2px_0_#111]" title={`${badge} требуют внимания`}>
+    {!!badge && <Badge className="max-sm:order-3 max-sm:shrink-0 sm:absolute sm:right-4 sm:top-4 min-w-8 h-8 text-[13px] shadow-[0_2px_0_#111]" title={`${badge} требуют внимания`}>
       {badge}
     </Badge>}
-    <div className="w-12 h-12 grid place-items-center rounded-[15px] border-2 border-ink bg-card mb-4">{icon}</div>
-    <div className="font-display text-[18px]">{title}</div><p className="text-[12px] text-muted mt-2 max-w-[480px]">{description}</p>
+    <div className="w-11 h-11 sm:w-12 sm:h-12 shrink-0 grid place-items-center rounded-[15px] border-2 border-ink bg-card sm:mb-4">{icon}</div>
+    <div className="min-w-0 flex-1"><div className="font-display text-[16px] leading-tight sm:text-[18px]">{title}</div><p className="text-[12px] text-muted mt-1 sm:mt-2 max-w-[480px]">{description}</p></div>
   </>;
   return href ? <a href={href} className={look}>{body}</a> : <button onClick={onClick} className={look}>{body}</button>;
 }

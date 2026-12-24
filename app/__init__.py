@@ -92,9 +92,13 @@ def create_app():
     def admin_auth_guard():
         from flask import jsonify
         path = request.path
-        if path.startswith("/api/admin") and path != "/api/admin/login":
+        if path.startswith("/api/admin") and path not in ("/api/admin/login", "/api/admin/logout"):
             if not _verify_admin_token():
                 return jsonify({"error": "Unauthorized"}), 401
+            if request.method != "GET":
+                from .audit import too_many_fields
+                if too_many_fields():
+                    return jsonify({"error": "Слишком много полей в запросе"}), 400
 
     # ── Register of admin actions (after the guard: it needs the admin) ──
     from . import audit as _audit

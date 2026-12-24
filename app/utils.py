@@ -6,6 +6,7 @@ import os
 import time
 import hmac
 import hashlib
+import re
 import html as _html
 from collections import defaultdict
 
@@ -323,14 +324,41 @@ def sanitize_image_urls(value, max_items: int = MAX_ATTACHED_IMAGES) -> str:
         if not isinstance(item, str):
             continue
         url = item.strip()
-        if not url.startswith("/uploads/"):
-            continue
-        if ".." in url or "\\" in url or "\n" in url or "\r" in url:
-            continue
-        if len(url) > 300:
-            continue
-        clean.append(url)
+        if is_upload_url(url):
+            clean.append(url)
     return _json.dumps(clean, ensure_ascii=False)
+
+
+# A file right in the uploads folder: no sub-folders, so nothing that could be
+# read as a path elsewhere ("/uploads//app/server.py" once passed for a photo)
+_UPLOAD_URL = re.compile(r"/uploads/[^/\\\x00-\x1f?#%]{1,280}")
+
+
+def is_upload_url(url) -> bool:
+    return isinstance(url, str) and bool(_UPLOAD_URL.fullmatch(url)) and ".." not in url
+
+
+def is_picture_url(url) -> bool:
+    """What an admin may set as a picture: an uploaded file or a web address."""
+    return is_upload_url(url) or (isinstance(url, str) and len(url) <= 1000 and bool(re.fullmatch(r"https?://[^\s\"'<>\\]+", url)))
+
+
+def delete_unused_uploads(cur, urls):
+    """Remove the files of deleted product photos, except those another
+    product still shows. Anything that is not a plain uploaded file is left alone."""
+    from .config import UPLOAD_DIR
+    for url in {u for u in urls if is_upload_url(u)}:
+        cur.execute(
+            "SELECT 1 FROM coop_products WHERE image_url = %s UNION ALL SELECT 1 FROM coop_product_images WHERE url = %s LIMIT 1",
+            (url, url))
+        if cur.fetchone():
+            continue
+        try:
+            os.remove(os.path.join(UPLOAD_DIR, os.path.basename(url)))
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            print(f"[uploads] could not remove {os.path.basename(url)}: {e}")
 
 
 def public_name(full_name: str) -> str:

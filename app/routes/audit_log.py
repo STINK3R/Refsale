@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 
 from flask import Blueprint, jsonify, request
 
-from ..audit import is_owner
+from ..audit import is_owner, record
 from ..db import get_db, _rows_to_list
 
 bp = Blueprint("audit_log", __name__)
@@ -125,4 +125,55 @@ def api_admin_whoami():
     """Who is signed in to the admin panel and whether they own it."""
     from flask import g
     payload = getattr(g, "admin_payload", None) or {}
-    return jsonify({"id": int(payload.get("id") or 0), "username": payload.get("u") or "", "is_owner": is_owner()})
+    return jsonify({"id": int(payload.get("id") or 0), "username": payload.get("u") or "",
+                    "display_name": payload.get("n") or payload.get("u") or "", "is_owner": is_owner()})
+
+
+# The cooperative and the game have admin pages of their own, opened by a RefSale
+# admin session. nginx has no /api/internal/ outside; the session id is 24
+# random bytes only their backend and ours know, so it is the pass here.
+def _internal_session():
+    from ..auth import admin_session_alive
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    sid = str(body.get("sid") or "")[:64]
+    return body, sid, admin_session_alive(sid)
+
+
+@bp.route("/api/internal/admin-session", methods=["POST"])
+def internal_admin_session():
+    """Is this admin session still open? With "close" — end it."""
+    from ..auth import forget_admin_sessions
+    body, sid, active = _internal_session()
+    if active and body.get("close") is True:
+        with get_db() as cur:
+            cur.execute("UPDATE ref_admin_sessions SET revoked_at = NOW() WHERE sid = %s", (sid,))
+        forget_admin_sessions()
+        active = False
+    return jsonify({"active": active})
+
+
+@bp.route("/api/internal/admin-audit", methods=["POST"])
+def internal_admin_audit():
+    """A line of the register about the cooperative or the game. Who did it is
+    read from the session, never from the request."""
+    body, sid, active = _internal_session()
+    if not active:
+        return jsonify({"error": "Сеанс закрыт"}), 403
+    with get_db() as cur:
+        cur.execute(
+            """SELECT s.admin_id, a.username, a.display_name FROM ref_admin_sessions s
+               LEFT JOIN coop_admins a ON a.id = s.admin_id WHERE s.sid = %s""", (sid,))
+        who = cur.fetchone()
+    text = lambda key, size: str(body.get(key) or "")[:size]
+    section = "poker" if body.get("section") == "poker" else "kokon"
+    try:
+        status = int(body.get("status") or 200)
+    except (TypeError, ValueError):
+        status = 200
+    record(admin_id=int(who["admin_id"] or 0), admin_username=who["username"] or "admin",
+           admin_name=who["display_name"] or who["username"] or "Владелец",
+           action=text("action", 60) or section, label=text("label", 255) or "Действие", entity=section,
+           entity_id=text("entity_id", 60), status=status, details=body.get("details"), snapshot=body.get("snapshot"),
+           method=text("method", 10), path=text("path", 1000), ip=text("ip", 64), user_agent=text("user_agent", 500))
+    return jsonify({"ok": True})

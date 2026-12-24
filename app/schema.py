@@ -8,6 +8,18 @@ has been running for a while. Nothing here runs per request.
 from .db import get_db
 
 _TABLES = [
+    # Who is signed in to the admin panel: a session ends on sign-out, on a
+    # password change and with the account, not only when its token expires
+    """CREATE TABLE IF NOT EXISTS ref_admin_sessions (
+        sid VARCHAR(64) PRIMARY KEY,
+        admin_id INTEGER NOT NULL DEFAULT 0,
+        pw_mark VARCHAR(64) NOT NULL,
+        ip VARCHAR(64) DEFAULT '',
+        user_agent VARCHAR(300) DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        revoked_at TIMESTAMPTZ
+    )""",
     # Order chat and when the buyer last opened it (drives the unread badge)
     """CREATE TABLE IF NOT EXISTS coop_order_messages (
         id SERIAL PRIMARY KEY,

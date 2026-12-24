@@ -12,7 +12,7 @@ from flask import Blueprint, request, jsonify
 
 from ..db import get_db, _row_to_dict, _rows_to_list
 from ..utils import login_wait, login_result, upload_quota_left, rate_limited, rate_limited_auth, check_brute_force, record_login_fail, record_login_success, hash_password, verify_password, sanitize_string, validate_upload, sanitize_image_urls, public_name
-from ..auth import create_user_token, require_auth, require_self, claimed_user_id, invalidate_user_tokens
+from ..auth import create_user_token, require_auth, require_owner_of, require_self, claimed_user_id, invalidate_user_tokens
 from ..email_service import email_forgot_password
 from ..config import UPLOAD_DIR
 
@@ -157,7 +157,7 @@ def api_get_user(user_id):
 def api_update_user(user_id):
     if rate_limited():
         return jsonify({"error": "rate limit"}), 429
-    err = require_self(user_id)
+    err = require_owner_of(user_id)
     if err:
         return err
     d = request.json or {}

@@ -46,6 +46,8 @@ _RULES = [
     ("PATCH", r"^/api/admin/users/(\d+)/block$", "user.block", "Блокировка покупателя", "user", "coop_users"),
     ("PATCH", r"^/api/admin/users/(\d+)/unblock$", "user.unblock", "Разблокировка покупателя", "user", "coop_users"),
     ("PATCH", r"^/api/admin/store/users/(\d+)/leader$", "user.leader", "Изменение статуса лидера мнений", "user", "coop_users"),
+    ("POST", r"^/api/admin/password$", "admin.password", "Смена своего пароля", "admin", None),
+    ("POST", r"^/api/admin/sessions/close-others$", "admin.sessions", "Выход на других устройствах", "admin", None),
     ("POST", r"^/api/admin/admins$", "admin.create", "Добавление администратора", "admin", None),
     ("DELETE", r"^/api/admin/admins/(\d+)$", "admin.delete", "Удаление администратора", "admin", "coop_admins"),
     ("DELETE", r"^/api/admin/forums/posts/(\d+)$", "forum.post_delete", "Удаление сообщения форума", "forum_post", "coop_forum_posts"),
@@ -107,6 +109,52 @@ def _mask(value):
     return value
 
 
+MAX_FIELDS = 100
+
+
+def too_many_fields() -> bool:
+    """No admin form has this many fields: a request padded with junk would
+    push what it really changes out of the register."""
+    body = request.get_json(silent=True)
+    return (isinstance(body, dict) and len(body) > MAX_FIELDS) or len(request.form) > MAX_FIELDS
+
+
+def _short(value, text: int, items: int):
+    if isinstance(value, dict):
+        return {str(k)[:80]: _short(v, text, items) for k, v in list(value.items())[:max(items, MAX_FIELDS)]}
+    if isinstance(value, (list, tuple)):
+        return [_short(v, text, items) for v in value[:items]] + ([f"… ещё {len(value) - items}"] if len(value) > items else [])
+    if isinstance(value, str) and len(value) > text:
+        return value[:text] + "…"
+    return value
+
+
+def _fit(value) -> str:
+    """JSON that fits the register and stays readable: long texts are
+    shortened step by step, every field keeps its place."""
+    for text, items in ((_MAX_TEXT, 1000), (2000, 200), (500, 50), (120, 15), (40, 5)):
+        out = json.dumps(_short(value, text, items), ensure_ascii=False, default=str)
+        if len(out) <= _MAX_TEXT:
+            return out
+    return json.dumps({"_cut": "Запрос слишком большой, чтобы сохранить его целиком"}, ensure_ascii=False)
+
+
+def _settings_before() -> dict | None:
+    """The values the settings had before this request."""
+    body = request.get_json(silent=True)
+    keys = [str(k)[:100] for k in body] if isinstance(body, dict) else []
+    if not keys:
+        return None
+    try:
+        with get_db() as cur:
+            cur.execute("SELECT key, value FROM coop_settings WHERE key = ANY(%s)", (keys,))
+            was = {r["key"]: r["value"] for r in cur.fetchall()}
+        return {k: "***" if _SECRET_KEYS.search(k) else was.get(k, "") for k in keys}
+    except Exception as e:
+        print(f"[audit] settings snapshot failed: {e}")
+        return None
+
+
 def _request_details() -> dict:
     details: dict = {}
     body = request.get_json(silent=True)
@@ -161,7 +209,7 @@ def _snapshot(table: str, record_id: str):
 
 def before_request():
     """Remember what this admin request is about to change."""
-    if request.method not in _MUTATING or request.path == "/api/admin/login":
+    if request.method not in _MUTATING or request.path in ("/api/admin/login", "/api/admin/logout"):
         return
     path = request.path
     if not path.startswith("/api/"):
@@ -183,7 +231,8 @@ def before_request():
     g.audit = {
         "action": action, "label": label, "entity": entity, "entity_id": record_id,
         "details": _request_details(),
-        "snapshot": _snapshot(table, record_id) if table and request.method in ("PATCH", "PUT", "DELETE", "POST") and record_id else None,
+        "snapshot": (_settings_before() if action == "settings.update"
+                     else _snapshot(table, record_id) if table and record_id else None),
     }
 
 
@@ -226,11 +275,12 @@ def after_request(response):
 
 
 def record(*, admin_id: int, admin_username: str, action: str, label: str, entity: str = "",
-           entity_id: str = "", status: int = 200, details=None, snapshot=None, admin_name: str = ""):
+           entity_id: str = "", status: int = 200, details=None, snapshot=None, admin_name: str = "",
+           method: str = "", path: str = "", ip: str = "", user_agent: str = ""):
     """Write one line of the register. Never breaks the request it describes."""
     try:
-        details_s = json.dumps(details or {}, ensure_ascii=False, default=str)[:_MAX_TEXT]
-        snap_s = json.dumps(snapshot, ensure_ascii=False, default=str)[:_MAX_TEXT] if snapshot is not None else None
+        details_s = _fit(details or {})
+        snap_s = _fit(snapshot) if snapshot is not None else None
         with get_db() as cur:
             if not admin_name:
                 if admin_id:
@@ -244,8 +294,8 @@ def record(*, admin_id: int, admin_username: str, action: str, label: str, entit
                        entity, entity_id, method, path, status_code, details, snapshot, ip, user_agent)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                 (admin_id, admin_username[:100], (admin_name or "")[:255], action[:60], label[:255],
-                 entity[:60], str(entity_id or "")[:60], request.method, request.path[:1000], status,
-                 details_s, snap_s, _client_ip(), (request.headers.get("User-Agent") or "")[:500]),
+                 entity[:60], str(entity_id or "")[:60], method or request.method, (path or request.path)[:1000], status,
+                 details_s, snap_s, ip or _client_ip(), (user_agent or request.headers.get("User-Agent") or "")[:500]),
             )
     except Exception as e:
         print(f"[audit] write failed: {e}")

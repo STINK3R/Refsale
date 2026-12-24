@@ -126,15 +126,37 @@ def parse_rows(rows):
     return categories, items, skipped
 
 
+MAX_UNPACKED = 120 * 1024 * 1024
+MAX_ROWS = 50_000
+
+
+def _check_archive(data: bytes):
+    """.xlsx and .docx are zip archives: a file of a few kilobytes can unpack
+    to gigabytes and take the whole server down with it."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            files = z.infolist()
+    except zipfile.BadZipFile:
+        raise ValueError("Файл повреждён или это не Excel и не Word. Сохраните его заново.")
+    if len(files) > 5000 or sum(f.file_size for f in files) > MAX_UNPACKED:
+        raise ValueError("Файл слишком большой внутри. Оставьте в нём только таблицу с прайсом.")
+
+
 def read_table_file(filename: str, data: bytes):
     """All table rows of an .xlsx, .docx or .csv file."""
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    if ext in ("xlsx", "xlsm", "docx"):
+        _check_archive(data)
     if ext in ("xlsx", "xlsm"):
         from openpyxl import load_workbook
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         rows = []
         for ws in wb.worksheets:
-            rows.extend(list(r) for r in ws.iter_rows(values_only=True))
+            for r in ws.iter_rows(values_only=True, max_col=60):
+                rows.append(list(r))
+                if len(rows) > MAX_ROWS:
+                    raise ValueError(f"В файле больше {MAX_ROWS} строк. Разделите прайс на части.")
         return rows
     if ext == "docx":
         from docx import Document

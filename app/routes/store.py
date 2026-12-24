@@ -936,7 +936,12 @@ def store_my_orders():
     try:
         with get_db() as cur:
             cur.execute("SELECT * FROM coop_orders WHERE user_id = %s ORDER BY created_at DESC", (uid,))
-            return jsonify(_rows_to_list(cur.fetchall()))
+            orders = _rows_to_list(cur.fetchall())
+        for o in orders:
+            # What the leader earns on the order is between them and the shop
+            for col in ("leader_reward", "leader_id", "ref_promo_id"):
+                o.pop(col, None)
+        return jsonify(orders)
     except Exception:
         return jsonify([])
 

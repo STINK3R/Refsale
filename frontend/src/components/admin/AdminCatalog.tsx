@@ -11,7 +11,7 @@ import { unescapeHtml } from '../../utils/format';
 import { blackContrast, hexToHsl, isHex, readable, tint } from '../../utils/colors';
 
 const TABS = ['Товары', 'От поставщиков', 'Категории', 'Покупатели', 'Отзывы', 'Администраторы'];
-type ProductRow = Product & { moderation?: string; moderation_note?: string; supplier_name?: string; seller_id?: number };
+type ProductRow = Product & { moderation?: string; moderation_note?: string; supplier_name?: string; seller_id?: number; submitted_at?: string | null };
 type AdminData = { categories: Category[]; products: ProductRow[]; users: User[]; admins: Array<{ id: number; username: string; display_name: string }>; };
 
 export default function AdminCatalog({ notify }: { notify: AdminNotice }) {
@@ -256,16 +256,33 @@ function SupplierModeration({ notify }: { notify: AdminNotice }) {
   const moderate = async (p: ProductRow, decision: 'approve' | 'reject') => {
     const note = notes[p.id] || '';
     if (decision === 'reject' && !note.trim()) { notify('Добавьте пояснение для поставщика', 'error'); return; }
-    try { await adminRequest(`/api/admin/store/supplier-products/${p.id}/moderate`, { method: 'POST', body: JSON.stringify({ decision, note }) }); notify(decision === 'approve' ? 'Товар опубликован' : 'Товар отправлен на доработку'); await load(); }
-    catch (e) { notify((e as Error).message, 'error'); }
+    try { await adminRequest(`/api/admin/store/supplier-products/${p.id}/moderate`, { method: 'POST', body: JSON.stringify({ decision, note, submitted_at: p.submitted_at }) }); notify(decision === 'approve' ? 'Товар опубликован' : 'Товар отправлен на доработку'); await load(); }
+    catch (e) { notify((e as Error).message, 'error'); await load(); }
   };
   return <>
     <AdminTitle title="Проверка товаров поставщиков" detail="После одобрения товар появляется в каталоге. При возврате укажите, что поправить." />
     {products.length === 0 ? <AdminEmpty>Новых товаров на проверке нет</AdminEmpty> : <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">{products.map((p) => <article key={p.id} className={`${adminCard} overflow-hidden`}>
-      <div className="aspect-[4/3] bg-surface border-b-2 border-ink grid place-items-center">{p.image_url ? <img src={p.image_url} alt="" className="max-w-full max-h-full object-contain p-4" /> : <ImagePlus size={30} className="text-muted/50" />}</div>
-      <div className="p-4"><div className="text-[10px] uppercase font-bold tracking-wider text-muted">{p.supplier_name || 'Поставщик'} · #{p.id}</div><h3 className="font-display text-[17px] mt-1">{p.name}</h3><p className="text-[12px] text-muted mt-2 line-clamp-4">{p.description}</p><div className="font-bold mt-3">{priceLabel(p.price)}{p.compare_price_1 ? <span className="ml-2 text-[11px] text-muted">сравнение {priceLabel(p.compare_price_1)}</span> : null}</div><textarea rows={2} value={notes[p.id] || ''} onChange={(e) => setNotes((x) => ({ ...x, [p.id]: e.target.value }))} className={`${adminArea} mt-3`} placeholder="Пояснение, если отправляете на доработку" /><div className="flex gap-2 mt-3"><button onClick={() => void moderate(p, 'approve')} className={`${adminPrimary} flex-1`}><ShieldCheck size={15} />Одобрить</button><button onClick={() => void moderate(p, 'reject')} className={`${adminDanger} flex-1`}>Вернуть</button></div></div>
+      <ModerationPhotos urls={p.images?.length ? (p.images as Array<string | { url: string }>).map((x) => (typeof x === 'string' ? x : x.url)) : p.image_url ? [p.image_url] : []} name={p.name} />
+      <div className="p-4"><div className="text-[10px] uppercase font-bold tracking-wider text-muted">{p.supplier_name || 'Поставщик'} · #{p.id}</div><h3 className="font-display text-[17px] mt-1">{p.name}</h3><ModerationText text={p.description || ''} /><div className="font-bold mt-3">{priceLabel(p.price)}{p.compare_price_1 ? <span className="ml-2 text-[11px] text-muted">сравнение {priceLabel(p.compare_price_1)}</span> : null}</div><textarea rows={2} value={notes[p.id] || ''} onChange={(e) => setNotes((x) => ({ ...x, [p.id]: e.target.value }))} className={`${adminArea} mt-3`} placeholder="Пояснение, если отправляете на доработку" /><div className="flex gap-2 mt-3"><button onClick={() => void moderate(p, 'approve')} className={`${adminPrimary} flex-1`}><ShieldCheck size={15} />Одобрить</button><button onClick={() => void moderate(p, 'reject')} className={`${adminDanger} flex-1`}>Вернуть</button></div></div>
     </article>)}</div>}
   </>;
+}
+
+/** Every photo the buyer will see, not only the cover: they are approved together. */
+function ModerationPhotos({ urls, name }: { urls: string[]; name: string }) {
+  const [i, setI] = useState(0);
+  const at = Math.min(i, Math.max(0, urls.length - 1));
+  return <div className="border-b-2 border-ink bg-surface">
+    <div className="aspect-[4/3] grid place-items-center overflow-hidden">{urls[at] ? <a href={urls[at]} target="_blank" rel="noreferrer" className="grid h-full w-full place-items-center"><img src={urls[at]} alt={`${name}: фото ${at + 1}`} className="max-w-full max-h-full object-contain p-4" /></a> : <ImagePlus size={30} className="text-muted/50" />}</div>
+    {urls.length > 1 && <div className="flex gap-2 overflow-x-auto px-3 pb-3">{urls.map((u, n) => <button key={u} type="button" onClick={() => setI(n)} aria-label={`Фото ${n + 1} из ${urls.length}`} aria-pressed={n === at} className={`h-12 w-12 shrink-0 overflow-hidden rounded-ctl-xs border-2 bg-white ${n === at ? 'border-ink' : 'border-ink/15'}`}><img src={u} alt="" className="h-full w-full object-cover" /></button>)}</div>}
+  </div>;
+}
+
+function ModerationText({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 160 || text.split('\n').length > 4;
+  return <><p className={`text-[12px] text-muted mt-2 whitespace-pre-line break-words ${open ? '' : 'line-clamp-4'}`}>{text}</p>
+    {long && <button type="button" onClick={() => setOpen(!open)} className="mt-1 text-[12px] font-bold text-[#1B5BB0]">{open ? 'Свернуть' : 'Весь текст'}</button>}</>;
 }
 
 function CategoriesPanel({ notify }: { notify: AdminNotice }) {
@@ -384,6 +401,40 @@ function ReviewsPanel({ notify }: { notify: AdminNotice }) {
 }
 function AttachedReviewImages({ review }: { review: Review }) { const value = review.images || []; const urls = Array.isArray(value) ? value : (() => { try { return JSON.parse(value); } catch { return []; } })(); return urls.length ? <div className="flex gap-2 overflow-x-auto">{urls.map((url: string) => <a key={url} href={url} target="_blank" rel="noreferrer"><img src={url} alt="Фото из отзыва" className="w-16 h-16 object-cover rounded-ctl-xs border border-ink/10" /></a>)}</div> : null; }
 
+type AdminSessionRow = { ip: string; user_agent: string; created_at: string; last_seen_at: string; current: boolean };
+const device = (ua: string) => {
+  const os = /iPhone|iPad/.test(ua) ? 'iPhone или iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'Устройство';
+  const app = /YaBrowser/.test(ua) ? 'Яндекс Браузер' : /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox/.test(ua) ? 'Firefox' : /Chrome|CriOS/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : '';
+  return app ? `${os}, ${app}` : os;
+};
+
+/** The admin's own password and where they are signed in. */
+function MyAccess({ notify }: { notify: AdminNotice }) {
+  const empty = { current_password: '', new_password: '', repeat: '' };
+  const [form, setForm] = useState(empty);
+  const [busy, setBusy] = useState(false);
+  const [rows, setRows] = useState<AdminSessionRow[]>([]);
+  const load = useCallback(async () => { try { setRows(await adminRequest<AdminSessionRow[]>('/api/admin/sessions')); } catch (e) { notify((e as Error).message, 'error'); } }, [notify]);
+  useEffect(() => { void load(); }, [load]);
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    if (form.new_password !== form.repeat) { notify('Новый пароль и повтор не совпадают', 'error'); return; }
+    setBusy(true);
+    try { await adminRequest('/api/admin/password', { method: 'POST', body: JSON.stringify({ current_password: form.current_password, new_password: form.new_password }) }); setForm(empty); notify('Пароль изменён. На других устройствах нужно войти заново.'); await load(); }
+    catch (err) { notify((err as Error).message, 'error'); }
+    setBusy(false);
+  };
+  const closeOthers = async () => { try { await adminRequest('/api/admin/sessions/close-others', { method: 'POST' }); notify('Вы вышли на всех других устройствах'); await load(); } catch (e) { notify((e as Error).message, 'error'); } };
+  return <section className="mt-6 grid gap-5 lg:grid-cols-[1fr_1.2fr]">
+    <form onSubmit={save} className={`${adminCard} p-5 space-y-3`}><h2 className="font-display text-[17px]">Мой пароль</h2>
+      {([['current_password', 'Текущий пароль', 'current-password'], ['new_password', 'Новый пароль', 'new-password'], ['repeat', 'Новый пароль ещё раз', 'new-password']] as const).map(([key, label, auto]) => <label key={key} className="block text-[10px] font-bold">{label}<input required type="password" autoComplete={auto} minLength={key === 'current_password' ? undefined : 12} maxLength={72} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} className={`${adminInput} mt-1`} /></label>)}
+      <p className="text-[10px] text-muted">Не короче 12 символов. После смены придётся войти заново на других устройствах.</p>
+      <button disabled={busy} className={adminPrimary}>{busy && <LoaderCircle size={14} className="animate-spin" />}Сменить пароль</button></form>
+    <div className={`${adminCard} p-5 self-start`}><div className="flex flex-wrap items-center gap-3"><h2 className="font-display text-[17px]">Где открыта админка</h2>{rows.length > 1 && <button type="button" onClick={() => void closeOthers()} className={`${adminSecondary} ml-auto`}>Выйти на других</button>}</div>
+      <ul className="mt-3 divide-y divide-ink/10">{rows.map((r) => <li key={`${r.created_at}${r.ip}`} className="flex items-center gap-3 py-2.5"><div className="min-w-0 flex-1"><b className="block truncate text-[12px]">{device(r.user_agent)}</b><span className="text-[11px] text-muted">{r.ip} · вход {new Date(r.created_at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span></div>{r.current && <span className="shrink-0 rounded-full bg-[#DDF5E5] px-2.5 py-1 text-[10px] font-bold text-[#13723A]">Это устройство</span>}</li>)}</ul></div>
+  </section>;
+}
+
 function AdminsPanel({ notify }: { notify: AdminNotice }) {
   const [admins, setAdmins] = useState<AdminData['admins']>([]);
   const [owner, setOwner] = useState(false);
@@ -393,7 +444,7 @@ function AdminsPanel({ notify }: { notify: AdminNotice }) {
   useEffect(() => { void load(); }, [load]);
   const create = async (e: FormEvent) => { e.preventDefault(); try { await adminRequest('/api/admin/admins', { method: 'POST', body: JSON.stringify(form) }); setForm({ username: '', display_name: '', password: '' }); notify('Администратор добавлен'); await load(); } catch (e) { notify((e as Error).message, 'error'); } };
   const remove = async (id: number, name: string) => { if (!window.confirm(`Удалить администратора ${name}?`)) return; try { await adminRequest(`/api/admin/admins/${id}`, { method: 'DELETE' }); await load(); } catch (e) { notify((e as Error).message, 'error'); } };
-  return <><AdminTitle title="Администраторы" detail={owner ? 'Добавляйте отдельные учётные записи с паролем.' : 'Добавляет и удаляет администраторов только владелец (вход под логином admin).'} /><div className={owner ? "grid lg:grid-cols-[1fr_1.2fr] gap-5" : ""}>{owner && <form onSubmit={create} className={`${adminCard} p-5 space-y-3`}><h2 className="font-display text-[17px]">Добавить администратора</h2>{[['username','Логин'],['display_name','Имя'],['password','Пароль']].map(([key,label]) => <label key={key} className="block text-[10px] font-bold">{label}<input required type={key === 'password' ? 'password' : 'text'} minLength={key === 'password' ? 12 : undefined} autoComplete={key === 'password' ? 'new-password' : 'off'} value={form[key as keyof typeof form]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} className={`${adminInput} mt-1`} /></label>)}<p className="text-[10px] text-muted">Используйте уникальный пароль длиной не менее 12 символов.</p><button className={adminPrimary}><Plus size={15} />Добавить</button></form>}<div className={`${adminCard} overflow-hidden`}>{admins.map((a) => <div key={a.id} className="p-4 flex gap-3 items-center border-b border-ink/10"><div className="w-10 h-10 rounded-full bg-sun border-2 border-ink grid place-items-center"><UserRound size={17} /></div><div className="flex-1"><b>{a.display_name || a.username}</b><div className="text-[11px] text-muted">@{a.username} · #{a.id}</div></div>{owner && <button onClick={() => void remove(a.id, a.username)} className={adminDanger}><Trash2 size={14} />Удалить</button>}</div>)}</div></div></>;
+  return <><AdminTitle title="Администраторы" detail={owner ? 'Добавляйте отдельные учётные записи с паролем.' : 'Добавляет и удаляет администраторов только владелец (вход под логином admin).'} /><div className={owner ? "grid lg:grid-cols-[1fr_1.2fr] gap-5" : ""}>{owner && <form onSubmit={create} className={`${adminCard} p-5 space-y-3`}><h2 className="font-display text-[17px]">Добавить администратора</h2>{[['username','Логин'],['display_name','Имя'],['password','Пароль']].map(([key,label]) => <label key={key} className="block text-[10px] font-bold">{label}<input required type={key === 'password' ? 'password' : 'text'} minLength={key === 'password' ? 12 : undefined} autoComplete={key === 'password' ? 'new-password' : 'off'} value={form[key as keyof typeof form]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} className={`${adminInput} mt-1`} /></label>)}<p className="text-[10px] text-muted">Используйте уникальный пароль длиной не менее 12 символов.</p><button className={adminPrimary}><Plus size={15} />Добавить</button></form>}<div className={`${adminCard} overflow-hidden`}>{admins.map((a) => <div key={a.id} className="p-4 flex gap-3 items-center border-b border-ink/10"><div className="w-10 h-10 rounded-full bg-sun border-2 border-ink grid place-items-center"><UserRound size={17} /></div><div className="flex-1"><b>{a.display_name || a.username}</b><div className="text-[11px] text-muted">@{a.username} · #{a.id}</div></div>{owner && <button onClick={() => void remove(a.id, a.username)} className={adminDanger}><Trash2 size={14} />Удалить</button>}</div>)}</div></div><MyAccess notify={notify} /></>;
 }
 
 function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {

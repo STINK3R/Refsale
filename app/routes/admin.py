@@ -12,8 +12,9 @@ import secrets
 from flask import Blueprint, request, jsonify, g
 
 from ..db import get_db, _row_to_dict, _rows_to_list
-from ..utils import login_wait, login_result, rate_limited_auth, check_brute_force, record_login_fail, record_login_success, hash_password, verify_password, safe_update, safe_insert, sanitize_string, validate_upload
-from ..auth import _create_admin_token, invalidate_user_tokens
+from ..utils import delete_unused_uploads, is_picture_url, login_wait, login_result, rate_limited_auth, check_brute_force, record_login_fail, record_login_success, hash_password, verify_password, safe_update, safe_insert, sanitize_string, validate_upload
+from ..auth import (_create_admin_token, _verify_admin_token, _pw_mark, _stored_admin_password, clear_admin_cookie,
+                    forget_admin_sessions, invalidate_user_tokens, set_admin_cookie, start_admin_session)
 from ..email_service import email_user_blocked
 from ..config import UPLOAD_DIR
 from .. import audit
@@ -38,7 +39,11 @@ def api_admin_sso_me():
     return jsonify({"admin": {
         "id": int(payload.get("id") or 0),
         "username": username,
-        "display_name": str(payload.get("display_name") or username)[:255],
+        "display_name": str(payload.get("n") or username)[:255],
+        "is_owner": audit.is_owner(),
+        # The cooperative asks about this session again while its own lasts
+        "sid": str(payload.get("sid") or ""),
+        "auth": int(payload.get("auth") or 0),
     }})
 
 # Auth guard is app-level in app/__init__.py — protects all /api/admin/* across all blueprints
@@ -71,13 +76,14 @@ def api_admin_login():
                         cur.execute("UPDATE coop_admins SET password = %s WHERE id = %s", (hash_password(password), admin['id']))
                     info = _row_to_dict(admin)
                     info.pop("password", None)
-                    token = _create_admin_token(info)
+                    info_sid = start_admin_session(cur, int(info.get("id") or 0))
+                    token = _create_admin_token({**info, "sid": info_sid})
                     record_login_success()
                     login_result(cur, guard, True)
                     audit.record(admin_id=int(info.get("id") or 0), admin_username=username,
                                  admin_name=info.get("display_name") or username,
                                  action="auth.login", label="Вход в админку", entity="auth")
-                    return jsonify({"admin": info, "token": token})
+                    return set_admin_cookie(jsonify({"admin": {k: info.get(k) for k in ("id", "username", "display_name")}}), token)
             if username == "admin":
                 # Master password kept in coop_settings. No hardcoded fallback:
                 # the old one shipped in this repo and in db/init.sql.
@@ -98,19 +104,104 @@ def api_admin_login():
                             (hash_password(password),)
                         )
                     info = {"id": 0, "username": "admin", "display_name": "Администратор", "is_owner": True}
-                    token = _create_admin_token(info)
+                    info_sid = start_admin_session(cur, int(info.get("id") or 0))
+                    token = _create_admin_token({**info, "sid": info_sid})
                     record_login_success()
                     login_result(cur, guard, True)
                     audit.record(admin_id=0, admin_username="admin", admin_name="Владелец",
                                  action="auth.login", label="Вход в админку", entity="auth")
-                    return jsonify({"admin": info, "token": token})
+                    return set_admin_cookie(jsonify({"admin": {k: info.get(k) for k in ("id", "username", "display_name")}}), token)
             login_result(cur, guard, False)
         record_login_fail()
         audit.record(admin_id=0, admin_username=username, admin_name=username,
                      action="auth.failed", label="Неудачная попытка входа", entity="auth", status=401)
         return jsonify({"error": "Неверный логин или пароль"}), 401
     except Exception as e:
+        print(f"[admin login] {e}")
         return jsonify({"error": "Ошибка входа"}), 500
+
+
+@bp.route("/api/admin/logout", methods=["POST"])
+def api_admin_logout():
+    """End this session for real: a copy of its token stops working too."""
+    if _verify_admin_token():
+        payload = g.admin_payload
+        g.admin_signed_out = True
+        try:
+            with get_db() as cur:
+                cur.execute("UPDATE ref_admin_sessions SET revoked_at = NOW() WHERE sid = %s", (str(payload.get("sid")),))
+            forget_admin_sessions()
+            audit.record(admin_id=int(payload.get("id") or 0), admin_username=str(payload.get("u") or ""),
+                         action="auth.logout", label="Выход из админки", entity="auth")
+        except Exception as e:
+            print(f"[admin logout] {e}")
+            return jsonify({"error": "Не удалось завершить сеанс. Повторите."}), 500
+    return clear_admin_cookie(jsonify({"ok": True}))
+
+
+@bp.route("/api/admin/sessions")
+def api_admin_sessions():
+    """Where the caller is signed in to the admin panel right now."""
+    me = g.admin_payload
+    with get_db() as cur:
+        mark = _pw_mark(_stored_admin_password(cur, int(me.get("id") or 0)))
+        cur.execute(
+            """SELECT sid, ip, user_agent, created_at, last_seen_at FROM ref_admin_sessions
+               WHERE admin_id = %s AND revoked_at IS NULL AND pw_mark = %s AND created_at > NOW() - INTERVAL '24 hours'
+                 AND last_seen_at > NOW() - INTERVAL '70 minutes'
+               ORDER BY last_seen_at DESC LIMIT 50""", (int(me.get("id") or 0), mark))
+        rows = _rows_to_list(cur.fetchall())
+    for r in rows:
+        r["current"] = r.pop("sid") == me.get("sid")
+    return jsonify(rows)
+
+
+@bp.route("/api/admin/sessions/close-others", methods=["POST"])
+def api_admin_close_other_sessions():
+    me = g.admin_payload
+    with get_db() as cur:
+        cur.execute("UPDATE ref_admin_sessions SET revoked_at = NOW() WHERE admin_id = %s AND sid <> %s AND revoked_at IS NULL RETURNING sid",
+                    (int(me.get("id") or 0), str(me.get("sid"))))
+        closed = len(cur.fetchall())
+    forget_admin_sessions()
+    return jsonify({"ok": True, "closed": closed})
+
+
+@bp.route("/api/admin/password", methods=["POST"])
+def api_admin_change_password():
+    """The admin's own password. Every other session of theirs ends."""
+    if rate_limited_auth():
+        return jsonify({"error": "Слишком много попыток. Подождите минуту."}), 429
+    d = request.get_json(silent=True)
+    d = d if isinstance(d, dict) else {}
+    current, new = str(d.get("current_password") or "").strip(), str(d.get("new_password") or "").strip()
+    me = g.admin_payload
+    admin_id, guard = int(me.get("id") or 0), f"admin:{str(me.get('u') or '').lower()}"
+    # bcrypt reads the first 72 bytes only: a longer password would match by its beginning
+    if len(new) < 12 or len(new.encode()) > 72:
+        return jsonify({"error": "Новый пароль — от 12 символов, но не длиннее 72 (кириллицей — 36)"}), 400
+    if new == current:
+        return jsonify({"error": "Новый пароль совпадает со старым"}), 400
+    with get_db() as cur:
+        wait = login_wait(cur, guard)
+        ok = not wait and verify_password(current, _stored_admin_password(cur, admin_id))
+        if not wait:
+            login_result(cur, guard, ok)
+        if ok:
+            if admin_id:
+                cur.execute("UPDATE coop_admins SET password = %s WHERE id = %s", (hash_password(new), admin_id))
+            else:
+                cur.execute("UPDATE coop_settings SET value = %s WHERE key = 'admin_password'", (hash_password(new),))
+            cur.execute("UPDATE ref_admin_sessions SET revoked_at = NOW() WHERE admin_id = %s AND sid <> %s AND revoked_at IS NULL",
+                        (admin_id, str(me.get("sid"))))
+            cur.execute("UPDATE ref_admin_sessions SET pw_mark = %s WHERE sid = %s",
+                        (_pw_mark(_stored_admin_password(cur, admin_id)), str(me.get("sid"))))
+    if wait:
+        return jsonify({"error": f"Слишком много неверных паролей. Попробуйте через {wait} с."}), 429
+    if not ok:
+        return jsonify({"error": "Текущий пароль неверный"}), 403
+    forget_admin_sessions()
+    return jsonify({"ok": True})
 
 
 # ── Bulk data ──────────────────────────────────
@@ -340,14 +431,7 @@ def api_delete_product(pid):
                 if row.get("url"):
                     urls_to_delete.append(row["url"])
             cur.execute("DELETE FROM coop_products WHERE id = %s", (pid,))
-        for url in urls_to_delete:
-            if url and url.startswith("/uploads/"):
-                fpath = os.path.join(UPLOAD_DIR, url.replace("/uploads/", ""))
-                if os.path.exists(fpath):
-                    try:
-                        os.remove(fpath)
-                    except:
-                        pass
+            delete_unused_uploads(cur, urls_to_delete)
         return jsonify({"ok": True})
     except Exception as e:
         print(f"[app/routes/admin.py] {request.method} {request.path}: {e}")
@@ -372,8 +456,8 @@ def api_add_product_image(pid):
         d = request.json or {}
         url = d.get("url", "")
         is_main = d.get("is_main", False)
-        if not url:
-            return jsonify({"error": "URL required"}), 400
+        if not is_picture_url(url):
+            return jsonify({"error": "Нужна загруженная картинка или ссылка https://"}), 400
         with get_db() as cur:
             cur.execute("SELECT COUNT(*) as cnt FROM coop_product_images WHERE product_id = %s", (pid,))
             cnt = cur.fetchone()["cnt"]
@@ -438,13 +522,7 @@ def api_delete_product_image(img_id):
                     cur.execute("UPDATE coop_products SET image_url = %s WHERE id = %s", (nxt["url"], pid))
                 else:
                     cur.execute("UPDATE coop_products SET image_url = NULL WHERE id = %s", (pid,))
-        if url and url.startswith("/uploads/"):
-            fpath = os.path.join(UPLOAD_DIR, url.replace("/uploads/", ""))
-            if os.path.exists(fpath):
-                try:
-                    os.remove(fpath)
-                except:
-                    pass
+            delete_unused_uploads(cur, [url])
         return jsonify({"ok": True})
     except Exception as e:
         print(f"[app/routes/admin.py] {request.method} {request.path}: {e}")
@@ -482,8 +560,8 @@ def api_delete_admin(aid):
     try:
         with get_db() as cur:
             cur.execute("DELETE FROM coop_admins WHERE id = %s", (aid,))
-        from ..auth import _admin_cache
-        _admin_cache.pop(aid, None)  # this worker ends their sessions at once
+            cur.execute("UPDATE ref_admin_sessions SET revoked_at = NOW() WHERE admin_id = %s AND revoked_at IS NULL", (aid,))
+        forget_admin_sessions()  # this worker ends their sessions at once
         return jsonify({"ok": True})
     except Exception as e:
         print(f"[app/routes/admin.py] {request.method} {request.path}: {e}")
