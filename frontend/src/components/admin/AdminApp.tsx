@@ -41,7 +41,6 @@ export default function AdminApp() {
     void adminWho().then((who) => { if (alive) { setSession(who); setChecking(false); } });
     return () => { alive = false; };
   }, []);
-  useEffect(() => { setActiveTab(0); }, [section]);
   useEffect(() => {
     const expired = () => { setSession(null); setSection(null); setLoginError('Сессия завершилась. Войдите снова.'); };
     window.addEventListener('refsale:admin-expired', expired);
@@ -81,11 +80,13 @@ export default function AdminApp() {
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
   }, [session, refreshBadges]);
 
-  // Recheck when returning from an order/support screen so a reply clears its
-  // red badge immediately instead of waiting for the background poll.
-  useEffect(() => {
-    if (session) void refreshBadges();
-  }, [section, session, refreshBadges]);
+  // Rechecks the badges as well: a reply clears its red mark at once instead of
+  // waiting for the background poll.
+  const openSection = (next: Section | null) => {
+    setSection(next);
+    setActiveTab(0);
+    void refreshBadges();
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setLoginError('');
@@ -149,7 +150,7 @@ export default function AdminApp() {
           <div className="flex shrink-0 items-center gap-2 font-display font-extrabold tracking-wide"><img src="/img/logo-meerkat.webp" alt="" className="w-auto h-9" /><span className={section ? 'max-sm:hidden' : ''}>REFSALE</span> <span className="hidden sm:inline text-[10px] font-sans font-bold uppercase tracking-[0.15em] text-ink/55">админка</span></div>
           {section && <><ChevronRight size={16} className="shrink-0 text-ink/40 max-sm:hidden" /><div className="flex min-w-0 items-center gap-2 text-[13px] font-bold"><Icon size={16} className="shrink-0" /><span className="truncate">{selected?.title}</span></div></>}
           <div className="ml-auto flex shrink-0 items-center gap-2">
-            {section && <button onClick={() => setSection(null)} className="admin-top-btn" aria-label="Разделы" title="Разделы"><ArrowLeft size={15} /><span className="hidden sm:inline">Разделы</span></button>}
+            {section && <button onClick={() => openSection(null)} className="admin-top-btn" aria-label="Разделы" title="Разделы"><ArrowLeft size={15} /><span className="hidden sm:inline">Разделы</span></button>}
             <a href="/" className="admin-top-btn" aria-label="Открыть сайт RefSale" title="Открыть сайт RefSale"><ArrowUpRight size={15} /><span className="hidden sm:inline">На сайт</span></a>
             <button onClick={() => void logout()} className="admin-top-btn" title="Выйти" aria-label="Выйти из админки"><LogOut size={15} /><span className="hidden sm:inline">Выйти</span></button>
           </div>
@@ -163,15 +164,15 @@ export default function AdminApp() {
         {!section ? <>
           <div className="mb-5 sm:mb-7"><div className="text-[11px] uppercase tracking-[0.14em] text-muted font-bold">Панель управления</div><h1 className="font-display text-[26px] sm:text-[32px] mt-2">Разделы проекта</h1><p className="text-[13px] text-muted mt-2">Управляйте магазином, каталогом, обращениями и модерацией.</p></div>
           <div className="grid gap-3 sm:gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            <SectionCard icon={<Store />} title="Магазин RefSale" description="Заказы, чаты, промокоды, лидеры мнений и настройки сайта" badge={badges.orders} onClick={() => setSection('store')} featured />
-            <SectionCard icon={<Package />} title="Каталог" description="Товары площадки, модерация поставщиков, категории и покупатели" badge={badges.suppliers} onClick={() => setSection('catalog')} />
+            <SectionCard icon={<Store />} title="Магазин RefSale" description="Заказы, чаты, промокоды, лидеры мнений и настройки сайта" badge={badges.orders} onClick={() => openSection('store')} featured />
+            <SectionCard icon={<Package />} title="Каталог" description="Товары площадки, модерация поставщиков, категории и покупатели" badge={badges.suppliers} onClick={() => openSection('catalog')} />
             <SectionCard icon={<Dices />} title="Покер" description="Игроки, столы, турниры и призы, карточки героев, магазин игры и её настройки" href="/poker/admin" />
-            <SectionCard icon={<Headset />} title="Поддержка" description="Вопросы покупателей и личные чаты поставщиков и лидеров мнений" badge={badges.support} onClick={() => setSection('support')} />
-            <SectionCard icon={<Newspaper />} title="Новости" description="Две ленты: для покупателей и для лидеров мнений с поставщиками; фото, видео, комментарии" onClick={() => setSection('news')} />
-            <SectionCard icon={<Vote />} title="Голосование за товары" description="Прайс поставщика из Excel или Word, наценки по категориям, итоги голосования" onClick={() => setSection('vote')} />
-            <SectionCard icon={<MessageCircle />} title="Форумы" description="Темы и сообщения участников" onClick={() => setSection('forums')} />
+            <SectionCard icon={<Headset />} title="Поддержка" description="Вопросы покупателей и личные чаты поставщиков и лидеров мнений" badge={badges.support} onClick={() => openSection('support')} />
+            <SectionCard icon={<Newspaper />} title="Новости" description="Две ленты: для покупателей и для лидеров мнений с поставщиками; фото, видео, комментарии" onClick={() => openSection('news')} />
+            <SectionCard icon={<Vote />} title="Голосование за товары" description="Прайс поставщика из Excel или Word, наценки по категориям, итоги голосования" onClick={() => openSection('vote')} />
+            <SectionCard icon={<MessageCircle />} title="Форумы" description="Темы и сообщения участников" onClick={() => openSection('forums')} />
             <SectionCard icon={<UsersRound />} title="Кооператив Кокон" description="Заказы, участники, каталог, VIP и продавцы кооператива" href="/kokonkoop/admin" />
-            {isOwner && <SectionCard icon={<ClipboardList />} title="Реестр действий админов" description="Кто что удалил и изменил: отзывы, чаты, товары, входы. Только для владельца" onClick={() => setSection('audit')} />}
+            {isOwner && <SectionCard icon={<ClipboardList />} title="Реестр действий админов" description="Кто что удалил и изменил: отзывы, чаты, товары, входы. Только для владельца" onClick={() => openSection('audit')} />}
           </div>
           <section className={`${plate} mt-7 p-5 sm:p-6`} aria-labelledby="open-sections">
             <h2 id="open-sections" className="font-bold">Что открыто покупателям</h2>
