@@ -166,28 +166,24 @@ export default function AdminApp() {
       <main className="max-w-[1480px] mx-auto px-4 sm:px-7 py-7 sm:py-10">
         {!section ? <>
           <div className="mb-7"><div className="text-[11px] uppercase tracking-[0.14em] text-muted font-bold">Панель управления</div><h1 className="font-display text-[32px] mt-2">Разделы проекта</h1><p className="text-[13px] text-muted mt-2">Управляйте магазином, каталогом, обращениями и модерацией.</p></div>
-          <div className="grid grid-cols-2 max-lg:grid-cols-2 max-sm:grid-cols-1 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <SectionCard icon={<Store />} title="Магазин RefSale" description="Заказы, чаты, промокоды, лидеры мнений и настройки сайта" badge={badges.orders} onClick={() => setSection('store')} featured />
             <SectionCard icon={<Package />} title="Каталог" description="Товары площадки, модерация поставщиков, категории и покупатели" badge={badges.suppliers} onClick={() => setSection('catalog')} />
+            <SectionCard icon={<Dices />} title="Покер" description="Игроки, столы, турниры и призы, карточки героев, магазин игры и её настройки" href="/poker/admin" />
             <SectionCard icon={<Headset />} title="Поддержка" description="Вопросы покупателей и личные чаты поставщиков и лидеров мнений" badge={badges.support} onClick={() => setSection('support')} />
             <SectionCard icon={<Newspaper />} title="Новости" description="Две ленты: для покупателей и для лидеров мнений с поставщиками; фото, видео, комментарии" onClick={() => setSection('news')} />
             <SectionCard icon={<Vote />} title="Голосование за товары" description="Прайс поставщика из Excel или Word, наценки по категориям, итоги голосования" onClick={() => setSection('vote')} />
             <SectionCard icon={<MessageCircle />} title="Форумы" description="Темы и сообщения участников" onClick={() => setSection('forums')} />
+            <SectionCard icon={<UsersRound />} title="Кооператив Кокон" description="Заказы, участники, каталог, VIP и продавцы кооператива" href="/kokonkoop/admin" />
             {isOwner && <SectionCard icon={<ClipboardList />} title="Реестр действий админов" description="Кто что удалил и изменил: отзывы, чаты, товары, входы. Только для владельца" onClick={() => setSection('audit')} />}
           </div>
-          <section className={`${plate} mt-7 p-5 sm:p-6 flex items-center gap-4 flex-wrap`}>
-            <div className="w-12 h-12 rounded-[15px] bg-[#DDF5E5] border-2 border-ink grid place-items-center text-[#13723A]"><Dices size={22} /></div>
-            <div className="flex-1 min-w-[220px]"><div className="font-bold">Покер на костях · /poker</div><p className="text-[12px] text-muted mt-1">Игра для всех покупателей с аккаунтом RefSale: карты героев, турниры, призы.</p><a href="/kokonkoop/admin?tab=poker" className="inline-flex items-center gap-1 text-[12px] text-[#1B5BB0] font-bold mt-2">Управлять игрой <ArrowUpRight size={13} /></a></div>
-            <label className="flex items-center gap-3 cursor-pointer rounded-full border-2 border-ink px-4 py-2 bg-surface">
-              <span className="text-[12px] font-bold">Раздел открыт</span><input type="checkbox" checked={gameEnabled} disabled={coopBusy} onChange={() => void toggleSection('game')} className="w-5 h-5 accent-primary" />
-            </label>
-          </section>
-          <section className={`${plate} mt-4 p-5 sm:p-6 flex items-center gap-4 flex-wrap`}>
-            <div className="w-12 h-12 rounded-[15px] bg-[#DCEBFF] border-2 border-ink grid place-items-center text-[#1B5BB0]"><UsersRound size={22} /></div>
-            <div className="flex-1 min-w-[220px]"><div className="font-bold">Кооператив Кокон · /kokonkoop</div><p className="text-[12px] text-muted mt-1">Отдельная React-админка кооператива. Доступ использует текущую сессию RefSale.</p><a href="/kokonkoop/admin" className="inline-flex items-center gap-1 text-[12px] text-[#1B5BB0] font-bold mt-2">Открыть админку <ArrowUpRight size={13} /></a></div>
-            <label className="flex items-center gap-3 cursor-pointer rounded-full border-2 border-ink px-4 py-2 bg-surface">
-              <span className="text-[12px] font-bold">Раздел открыт</span><input type="checkbox" checked={coopEnabled} disabled={coopBusy} onChange={() => void toggleSection('coop')} className="w-5 h-5 accent-primary" />
-            </label>
+          <section className={`${plate} mt-7 p-5 sm:p-6`} aria-labelledby="open-sections">
+            <h2 id="open-sections" className="font-bold">Что открыто покупателям</h2>
+            <p className="text-[12px] text-muted mt-1">Закрытый раздел не виден на сайте. Его админка работает, поэтому всё можно подготовить заранее.</p>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <SectionSwitch icon={<Dices size={20} />} title="Покер" path="/poker" on={gameEnabled} disabled={coopBusy} onChange={() => void toggleSection('game')} />
+              <SectionSwitch icon={<UsersRound size={20} />} title="Кооператив Кокон" path="/kokonkoop" on={coopEnabled} disabled={coopBusy} onChange={() => void toggleSection('coop')} />
+            </div>
           </section>
         </> : section === 'store' ? <AdminStore notify={notify} />
           : section === 'catalog' ? <AdminCatalog notify={notify} />
@@ -202,14 +198,25 @@ export default function AdminApp() {
   );
 }
 
-function SectionCard({ icon, title, description, badge, onClick, featured = false }: { icon: React.ReactNode; title: string; description: string; badge?: number; onClick: () => void; featured?: boolean }) {
-  return <button onClick={onClick} className={`relative text-left ${plate} p-6 min-h-[170px] hover:-translate-y-0.5 transition-transform cursor-pointer ${featured ? 'bg-sun' : 'bg-card'} ${badge ? 'ring-2 ring-danger/30' : ''}`}>
+function SectionCard({ icon, title, description, badge, onClick, href, featured = false }: { icon: React.ReactNode; title: string; description: string; badge?: number; onClick?: () => void; /** раздел живёт на своей странице */ href?: string; featured?: boolean }) {
+  const look = `relative block text-left ${plate} p-6 min-h-[170px] hover:-translate-y-0.5 transition-transform cursor-pointer ${featured ? 'bg-sun' : 'bg-card'} ${badge ? 'ring-2 ring-danger/30' : ''}`;
+  const body = <>
     {!!badge && <Badge className="absolute right-4 top-4 min-w-8 h-8 text-[13px] shadow-[0_2px_0_#111]" title={`${badge} требуют внимания`}>
       {badge}
     </Badge>}
     <div className="w-12 h-12 grid place-items-center rounded-[15px] border-2 border-ink bg-card mb-4">{icon}</div>
     <div className="font-display text-[18px]">{title}</div><p className="text-[12px] text-muted mt-2 max-w-[480px]">{description}</p>
-  </button>;
+  </>;
+  return href ? <a href={href} className={look}>{body}</a> : <button onClick={onClick} className={look}>{body}</button>;
+}
+
+function SectionSwitch({ icon, title, path, on, disabled, onChange }: { icon: React.ReactNode; title: string; path: string; on: boolean; disabled: boolean; onChange: () => void }) {
+  return <label className="flex min-h-14 cursor-pointer items-center gap-3 rounded-[16px] border-2 border-ink bg-surface px-4 py-2.5">
+    <span className="shrink-0">{icon}</span>
+    <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-bold">{title}</span><span className="block text-[11px] text-muted">{path} · {on ? 'открыт' : 'закрыт'}</span></span>
+    <input type="checkbox" role="switch" checked={on} disabled={disabled} onChange={onChange} className="peer sr-only" />
+    <span aria-hidden className="relative h-7 w-12 shrink-0 rounded-full border-2 border-ink bg-[#E7E5DC] transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:border-2 after:border-ink after:bg-white after:transition-transform peer-checked:bg-[#2FA363] peer-checked:after:translate-x-5 peer-disabled:opacity-50 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2" />
+  </label>;
 }
 
 function Badge({ children, className = '', title }: { children: React.ReactNode; className?: string; title?: string }) { return <span title={title} className={`inline-grid place-items-center min-w-6 h-6 px-1 rounded-full bg-danger text-white text-[11px] font-bold ${className}`}>{children}</span>; }
