@@ -9,8 +9,9 @@ const ACCEPT = 'image/jpeg,image/png,image/webp';
 const MAX_BYTES = 5 * 1024 * 1024;
 
 /**
- * The profile's picture: upload, replace, remove. It is shown to other people
- * next to reviews and forum posts, so it goes up only with the tick that
+ * The profile's picture: upload, replace, remove. One for all of RefSale: it is
+ * shown to other people next to reviews and forum posts, in the dice game and
+ * in the cooperative, so it goes up only with the tick that
  * allows that (a consent of its own, logged on the server).
  */
 export default function AvatarPicker() {
@@ -69,7 +70,7 @@ export default function AvatarPicker() {
         ) : (
           <label className="mt-1.5 flex items-start gap-2 text-[12px] leading-snug text-muted cursor-pointer">
             <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 w-4 h-4 shrink-0 accent-[#111]" />
-            Аватар по желанию. Разрешаю показывать его другим — в отзывах и на форуме
+            Аватар по желанию. Разрешаю показывать его другим — в отзывах, на форуме, в игре и в кооперативе
           </label>
         )}
       </div>

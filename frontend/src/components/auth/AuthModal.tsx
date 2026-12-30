@@ -141,7 +141,7 @@ export default function AuthModal() {
                     </label>
                     <label className="flex items-start gap-2 text-[12px] leading-snug text-muted cursor-pointer">
                       <input type="checkbox" checked={avatarConsent} onChange={(e) => { setAvatarConsent(e.target.checked); if (!e.target.checked) setAvatarFile(null); }} className="mt-0.5 w-4 h-4 shrink-0 accent-[#111]" />
-                      Разрешаю показывать аватар другим — в отзывах и на форуме
+                      Разрешаю показывать аватар другим — в отзывах, на форуме, в игре и в кооперативе
                     </label>
                   </div>
                 </div>

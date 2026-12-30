@@ -116,6 +116,28 @@ def _signed_by_coop(body: bytes) -> bool:
     return hmac.compare_digest(expected, sig)
 
 
+@bp.route("/api/internal/avatars", methods=["POST"])
+def internal_avatars():
+    """Pictures of members, asked by the cooperative for itself and the game:
+    one avatar for every RefSale project. {user_ids: [...]} -> {avatars: {id: url}},
+    "" for a member without one; unknown and deleted accounts are "" too, so
+    a picture taken down here disappears everywhere."""
+    body = request.get_data(cache=False) or b""
+    if len(body) > 64 * 1024 or not _signed_by_coop(body):
+        return jsonify({"error": "Доступ запрещён"}), 403
+    try:
+        ids = [int(i) for i in (json.loads(body.decode("utf-8")).get("user_ids") or [])[:500]]
+    except (ValueError, TypeError, AttributeError):
+        return jsonify({"error": "Неверный запрос"}), 400
+    avatars = {str(i): "" for i in ids}
+    if ids:
+        with get_db() as cur:
+            cur.execute("SELECT id, avatar_url FROM coop_users WHERE id = ANY(%s) AND deleted_at IS NULL", (ids,))
+            for r in cur.fetchall():
+                avatars[str(r["id"])] = r["avatar_url"] or ""
+    return jsonify({"avatars": avatars})
+
+
 @bp.route("/api/internal/notify", methods=["POST"])
 def internal_notify():
     body = request.get_data(cache=False) or b""

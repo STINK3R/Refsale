@@ -122,9 +122,22 @@ function App() {
   useEffect(() => { scrollPageToTop(); }, [pathname]);
   useGlidingLinks(!isAdminPath);
 
+  // /?profile=1 opens the profile: the game sends here to change the avatar,
+  // which is one for every RefSale project
+  const [authParams, setAuthParams] = useSearchParams();
+  useEffect(() => {
+    if (authParams.get('profile') !== '1') return;
+    authParams.delete('profile');
+    setAuthParams(authParams, { replace: true });
+    const auth = useAuthStore.getState();
+    if (auth.user) { auth.openProfile(); return; }
+    runAfterAuth(() => useAuthStore.getState().openProfile());
+    auth.openAuth('login', 'Войдите аккаунтом RefSale — и откроется профиль.');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // The cooperative (/kokonkoop) and the game (/poker) sign in with the RefSale
   // account: they send here /?auth=login&next=/poker/…, and back once signed in
-  const [authParams, setAuthParams] = useSearchParams();
   useEffect(() => {
     const tab = authParams.get('auth');
     if (tab !== 'login' && tab !== 'register') return;
